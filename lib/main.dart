@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -31,6 +33,9 @@ class Studio extends StatefulWidget {
 }
 class _StudioState extends State<Studio> {
   final songName = TextEditingController();
+  final search = TextEditingController();
+  Timer? draftTimer;
+  String? previousLyrics;
   final prompt = TextEditingController(), lyrics = TextEditingController(),
     custom = TextEditingController(), address = TextEditingController(),
     token = TextEditingController();
@@ -41,10 +46,58 @@ class _StudioState extends State<Studio> {
   bool ready = false;
   List<Map<String,dynamic>> works = [];
   int tab = 0, duration = 30;
-  String style = '流行', voice = '自动', status = '', connection = '';
+  String style = '自动', voice = '自动', status = '', connection = '';
   String? playing;
-  bool instrumental = false, autoLyrics = false, busy = false, checking = false, writingLyrics = false;
-  @override void initState() { super.initState(); load(); }
+  bool instrumental = false, busy = false, checking = false, writingLyrics = false;
+  @override void initState() {
+    super.initState();
+    for(final c in [songName,prompt,lyrics,custom]) { c.addListener(scheduleDraft); }
+    search.addListener(() { if(mounted) setState((){}); });
+    load();
+  }
+  void scheduleDraft() {
+    if(!ready) return;
+    draftTimer?.cancel();
+    draftTimer=Timer(const Duration(milliseconds:150),saveDraft);
+  }
+  Future<void> saveDraft() async {
+    final p=prefs;
+    if(p!=null) await p.setString('draft',jsonEncode(draft()));
+  }
+  Map<String,dynamic> draft()=>{'name':songName.text,'prompt':prompt.text,'lyrics':lyrics.text,
+    'custom':custom.text,'style':style,'duration':duration,'voice':voice,'instrumental':instrumental};
+  void applyDraft(Map<String,dynamic> d) {
+    songName.text=d['name']?.toString()??'';
+    prompt.text=d['prompt']?.toString()??'';
+    lyrics.text=d['lyrics']?.toString()??'';
+    custom.text=d['custom']?.toString()??'';
+    final st=d['style'];
+    style=['自动','流行','民谣','古风','摇滚','电子','爵士','古典','轻音乐','中国风','说唱','自定义'].contains(st)?st as String:'自动';
+    final dur=d['duration'];
+    duration=[15,30,60,120,180,300].contains(dur)?dur as int:30;
+    final v=d['voice'];
+    voice=['自动','男声','女声','男女合唱'].contains(v)?v as String:'自动';
+    instrumental=d['instrumental']==true;
+    previousLyrics=null;
+  }
+  Future<void> newDraft() async {
+    if(busy || pending!=null) return;
+    final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('开始新的创作？'),content:const Text('将清空当前草稿，不影响已保存的作品。'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('取消')),TextButton(onPressed:()=>Navigator.pop(c,true),child:const Text('新建'))]));
+    if(yes==true && mounted && !busy) { setState(()=>applyDraft({})); await saveDraft(); }
+  }
+  Future<void> editLyrics() async {
+    if(busy) return;
+    final c=TextEditingController(text:lyrics.text);
+    final value=await Navigator.push<String>(context,MaterialPageRoute(builder:(ctx)=>Scaffold(
+      appBar:AppBar(title:const Text('编辑歌词'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,c.text),child:const Text('完成'))]),
+      body:SafeArea(child:Padding(padding:const EdgeInsets.all(16),child:Column(children:[
+        Expanded(child:TextField(controller:c,maxLines:null,expands:true,textAlignVertical:TextAlignVertical.top,decoration:const InputDecoration(hintText:'输入歌词'))),
+        TextButton(onPressed:c.clear,child:const Text('清空歌词'))
+      ]))))));
+    if(mounted && value!=null) { lyrics.text=value; await saveDraft(); }
+    await Future<void>.delayed(const Duration(milliseconds:350));
+    c.dispose();
+  }
   Future<void> load() async {
     try {
       final p = await SharedPreferences.getInstance();
@@ -54,7 +107,11 @@ class _StudioState extends State<Studio> {
       if (!mounted) return;
       final saved = p.getString('pending_task');
       final job = saved == null ? null : Map<String,dynamic>.from(jsonDecode(saved) as Map);
-      setState(() { prefs = p; works = list; address.text = p.getString('server') ?? ''; token.text = key; pending = job; ready = true; });
+      setState(() {
+        prefs=p; works=list; address.text=p.getString('server')??''; token.text=key; pending=job;
+        try { final d=p.getString('draft'); if(d!=null) applyDraft(Map<String,dynamic>.from(jsonDecode(d) as Map)); } catch(_) {}
+        ready=true;
+      });
       if (job != null) await resumePending();
     } catch (e) { if (mounted) { setState(() => ready = true); notify('读取设置失败：$e'); } }
   }
@@ -81,7 +138,6 @@ class _StudioState extends State<Studio> {
   Future<void> generateLyrics() async {
     FocusManager.instance.primaryFocus?.unfocus();
     if (busy || !ready || pending != null || instrumental) return;
-    setState(() => autoLyrics = true);
     if (prompt.text.trim().isEmpty) { notify('请先输入音乐描述，再点击 AI 创作'); return; }
     if (address.text.trim().isEmpty) { setState(() => tab = 2); notify('请先设置服务器'); return; }
     if (lyrics.text.trim().isNotEmpty) {
@@ -95,10 +151,10 @@ class _StudioState extends State<Studio> {
     AceApi? a;
     try {
       a = api();
-      final text = await a.createLyrics(prompt:prompt.text.trim(), style:style=='自定义'?custom.text.trim():style,
+      final text = await a.createLyrics(prompt:prompt.text.trim(), style:style=='自定义'?custom.text.trim():style=='自动'?'':style,
         duration:duration,voice:voice);
       if (!mounted) return;
-      setState(() { lyrics.text=text; status='歌词已生成，可直接修改后生成音乐'; });
+      setState(() { previousLyrics=lyrics.text; lyrics.text=text; status='歌词已生成，可直接修改后生成音乐'; }); await saveDraft();
     } catch(e) {
       if (mounted) setState(()=>status='歌词创作失败：$e');
     } finally { a?.close(); if(mounted) setState(() { busy=false; writingLyrics=false; }); }
@@ -119,13 +175,13 @@ class _StudioState extends State<Studio> {
       final payload = AceApi.payload(prompt: description, lyrics: lyrics.text,
         instrumental: instrumental, duration: duration,
         voice: {'自动':'自动','男声':'male vocals','女声':'female vocals','男女合唱':'male and female duet'}[voice]!,
-        style: style == '自定义' ? custom.text : style);
+        style: style == '自定义' ? custom.text : style=='自动'?'':style);
       final p = prefs ?? await SharedPreferences.getInstance();
       await p.setString('server', address.text.trim());
       await storage.write(key: 'api_key', value: token.text.trim());
       final id = await a.submit(payload);
       final job = <String,dynamic>{'id':id,'server':address.text.trim(),
-        'description':description,'name':songName.text.trim().isEmpty ? description.characters.take(20).toString() : songName.text.trim(),'payload':payload};
+        'description':description,'name':songName.text.trim().isEmpty ? description.characters.take(20).toString() : songName.text.trim(),'payload':payload,'draft':draft()};
       if (!await p.setString('pending_task',jsonEncode(job))) {
         throw Exception('无法保存任务编号：$id');
       }
@@ -207,7 +263,7 @@ class _StudioState extends State<Studio> {
       final metas = item['metas'];
       works.removeWhere((w)=>w['file']=='$stem.wav' || w['file']=='$stem.mp3');
       works.insert(0,{'name':job['name'] ?? description.characters.take(20).toString(),'file':name,
-        'lyrics':item['lyrics'] ?? payload['lyrics'],'style':payload['prompt'],
+        'lyrics':payload['lyrics'],'style':payload['prompt'],'draft':job['draft'],'created':DateTime.now().toIso8601String(),
         'duration':metas is Map ? (metas['duration'] ?? payload['audio_duration']) : payload['audio_duration']});
       await persist();
       saved++;
@@ -215,7 +271,7 @@ class _StudioState extends State<Studio> {
     if (saved == 0) throw const FormatException('服务器没有返回可保存的音频');
     await persist();
     await clearPending();
-    if (mounted) setState(() { status = '创作任务完成'; tab = 1; });
+    if (mounted) { setState(() { status = '创作任务完成'; }); notify('创作完成，前往作品收听'); }
   }
   Future<void> forgetPending() async {
     if (busy || pending == null) return;
@@ -253,6 +309,12 @@ class _StudioState extends State<Studio> {
         final ext = f.path.toLowerCase().endsWith('.wav') ? 'wav' : 'mp3';
         await Share.shareXFiles([XFile(f.path, mimeType: ext == 'wav' ? 'audio/wav' : 'audio/mpeg', name: '${w['name']}.$ext')],
           subject: w['name'].toString(), sharePositionOrigin: origin);
+      } else if (action == 'detail') {
+        await showPlayer(w);
+      } else if (action == 'recreate') {
+        if(busy || pending!=null) { notify('请先结束当前任务'); return; }
+        final d=w['draft']; if(d is! Map) { notify('此旧作品没有保存完整创作参数'); return; }
+        setState(() { applyDraft(Map<String,dynamic>.from(d)); songName.text=w['name'].toString(); tab=0; }); await saveDraft();
       } else if (action == 'lyrics') {
         final dir = await getTemporaryDirectory();
         final f = File('${dir.path}/muse_lyrics.txt');
@@ -278,6 +340,29 @@ class _StudioState extends State<Studio> {
         if (mounted) setState(()=>works.remove(w)); await persist();
       }
     } catch(e) { notify('操作失败：$e'); }
+  }
+  String clock(Duration d)=>'${d.inMinutes.toString().padLeft(2,'0')}:${(d.inSeconds%60).toString().padLeft(2,'0')}';
+  Future<void> showPlayer(Map<String,dynamic> w) async {
+    if(playing!=w['file']) { unawaited(play(w)); }
+    final text=(w['lyrics']??'').toString();
+    final plain=text.replaceAll(RegExp(r'^\[[^\]]+\]\s*',multiLine:true),'').trim();
+    await Navigator.push<void>(context,MaterialPageRoute(builder:(ctx)=>Scaffold(
+      appBar:AppBar(title:const Text('正在播放')),
+      body:SafeArea(child:Padding(padding:const EdgeInsets.all(22),child:Column(children:[
+        Text(w['name'].toString(),textAlign:TextAlign.center,style:const TextStyle(fontSize:28,fontWeight:FontWeight.bold,color:Color(0xff40236f))),
+        const SizedBox(height:14),
+        Expanded(child:SingleChildScrollView(child:Text(plain.isEmpty?'纯音乐 · 无歌词':plain,
+          textAlign:TextAlign.center,style:const TextStyle(fontSize:19,height:1.9,color:Color(0xff8063a8))))),
+        StreamBuilder<Duration>(stream:player.positionStream,builder:(c,s){
+          final total=playing==w['file']?player.duration??Duration.zero:Duration.zero;
+          final pos=playing==w['file']?s.data??Duration.zero:Duration.zero;
+          return Column(children:[Slider(value:pos.inMilliseconds.clamp(0,total.inMilliseconds).toDouble(),max:math.max(1,total.inMilliseconds).toDouble(),onChanged:total>Duration.zero?(v)=>player.seek(Duration(milliseconds:v.toInt())):null),
+            Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[Text(clock(pos)),Text(clock(total))])]);
+        }),
+        StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,s)=>IconButton(iconSize:60,color:purple,onPressed:()=>play(w),
+          icon:Icon(playing==w['file'] && s.data?.playing==true && s.data?.processingState!=ProcessingState.completed?Icons.pause_circle:Icons.play_circle))),
+        StreamBuilder<LoopMode>(stream:player.loopModeStream,builder:(c,s)=>TextButton(onPressed:()=>player.setLoopMode(s.data==LoopMode.one?LoopMode.off:LoopMode.one),child:Text(s.data==LoopMode.one?'单曲循环已开启':'单曲循环')))
+      ]))))));
   }
   Widget panel(Widget child) => Card(margin: EdgeInsets.zero, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
     child: Padding(padding: const EdgeInsets.all(12),child: child));
@@ -310,45 +395,50 @@ class _StudioState extends State<Studio> {
         contentPadding: const EdgeInsets.all(14), counterStyle: const TextStyle(color: Color(0xff9686aa),fontSize: 11)));
   Widget createPage() => Column(children: [
     Expanded(child: ListView(keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,padding: const EdgeInsets.fromLTRB(20,8,20,8),children: [
-      const Text('让灵感成为音乐', style: TextStyle(fontSize: 25,fontWeight: FontWeight.w700,color: Color(0xff302044))),
+      Row(children:[const Expanded(child:Text('让灵感成为音乐', style: TextStyle(fontSize: 25,fontWeight: FontWeight.w700,color: Color(0xff302044)))),TextButton(onPressed:busy||pending!=null?null:newDraft,child:const Text('新建'))]),
       const SizedBox(height: 3),
       const Text('属于你的 AI 音乐工作室',style: TextStyle(fontSize: 13,color: Color(0xff8063a8))),
       const SizedBox(height: 14),
-      toggle('创作歌曲','纯音乐',!instrumental,busy ? null : (v)=>setState(()=>instrumental=!v)),
+      toggle('创作歌曲','纯音乐',!instrumental,busy ? null : (v)=>setState((){instrumental=!v;scheduleDraft();})),
       const SizedBox(height:12),
       title('歌曲名称'), const SizedBox(height:6),
       field(songName,'输入歌曲名称（选填）',lines:1,limit:60),
       const SizedBox(height:10),
       title('音乐描述'), const SizedBox(height:6),
       field(prompt,'描述你想创作的音乐，风格、情绪、场景、乐器…',lines:3,limit:500),
+      Wrap(spacing:6,children:['午后咖啡馆','江南烟雨','治愈钢琴曲','热血摇滚'].map((v)=>ActionChip(label:Text(v),onPressed:busy?null:(){if(prompt.text.isEmpty){prompt.text=v;}else{prompt.text='${prompt.text}，$v';}})).toList()),
       if(!instrumental) ...[
         const SizedBox(height: 6), title('歌词'), const SizedBox(height:6),
-        toggle(writingLyrics?'创作中…':'AI 创作','自定义歌词',autoLyrics,busy || pending != null ? null : (v){
-          if(v) { generateLyrics(); } else { setState(()=>autoLyrics=false); }
-        }),
-        const SizedBox(height:8),
-        field(lyrics,autoLyrics?'点击 AI 创作生成歌词，也可以直接编辑':'输入你的歌词',lines:5),
+        field(lyrics,'输入歌词，或点击下方按钮让 AI 创作',lines:5),
+        Row(mainAxisAlignment:MainAxisAlignment.end,children:[
+          if(previousLyrics!=null) TextButton(onPressed:busy?null:(){setState((){final old=lyrics.text;lyrics.text=previousLyrics!;previousLyrics=old;});},child:const Text('撤销替换')),
+          TextButton(onPressed:busy?null:editLyrics,child:const Text('全屏编辑')),
+          TextButton(onPressed:busy?null:(){setState((){previousLyrics=lyrics.text;lyrics.clear();});},child:const Text('清空歌词'))
+        ]),
+        ValueListenableBuilder<TextEditingValue>(valueListenable:lyrics,builder:(c,v,_)=>SizedBox(width:double.infinity,child:FilledButton.icon(
+          onPressed:busy||pending!=null?null:generateLyrics,icon:Icon(v.text.trim().isEmpty?Icons.auto_awesome:Icons.refresh),
+          label:Text(writingLyrics?'正在生成歌词…':v.text.trim().isEmpty?'AI 生成歌词':'重新生成歌词')))),
         const SizedBox(height:12),
       ],
       title('音乐风格'), const SizedBox(height:6),
       LayoutBuilder(builder:(context, constraints) => Wrap(spacing:8,runSpacing:8,
-        children:['流行','民谣','古风','摇滚','电子','爵士','古典','自定义'].map((v)=>SizedBox(
+        children:['自动','流行','民谣','古风','摇滚','电子','爵士','古典','轻音乐','中国风','说唱','自定义'].map((v)=>SizedBox(
           width:(constraints.maxWidth-24)/4,
-          child:choice(v,style==v,busy?null:()=>setState(()=>style=v)))).toList())),
+          child:choice(v,style==v,busy?null:()=>setState((){style=v;scheduleDraft();})))).toList())),
       if(style=='自定义') ...[const SizedBox(height:8),field(custom,'输入音乐风格',lines:1)],
       const SizedBox(height:12),
       Row(children:[
         Expanded(child:panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           const Text('歌曲时长',style:TextStyle(fontSize:12,color:Color(0xff9686aa))),
           DropdownButtonHideUnderline(child:DropdownButton<int>(isExpanded:true,isDense:true,value:duration,
-            items:[30,60,120,180,300].map((v)=>DropdownMenuItem(value:v,child:Text(v==30?'30 秒':'${v~/60} 分钟',style:const TextStyle(fontSize:14,fontWeight:FontWeight.w600)))).toList(),
-            onChanged:busy?null:(v)=>setState(()=>duration=v!)))
+            items:[15,30,60,120,180,300].map((v)=>DropdownMenuItem(value:v,child:Text(v<60?'$v 秒':'${v~/60} 分钟',style:const TextStyle(fontSize:14,fontWeight:FontWeight.w600)))).toList(),
+            onChanged:busy?null:(v)=>setState((){duration=v!;scheduleDraft();})))
         ]))),
         if(!instrumental) ...[const SizedBox(width:10),Expanded(child:panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           const Text('演唱人声',style:TextStyle(fontSize:12,color:Color(0xff9686aa))),
           DropdownButtonHideUnderline(child:DropdownButton<String>(isExpanded:true,isDense:true,value:voice,
             items:['自动','男声','女声','男女合唱'].map((v)=>DropdownMenuItem(value:v,child:Text(v,style:const TextStyle(fontSize:14,fontWeight:FontWeight.w600)))).toList(),
-            onChanged:busy?null:(v)=>setState(()=>voice=v!)))
+            onChanged:busy?null:(v)=>setState((){voice=v!;scheduleDraft();})))
         ])))],
       ]),
     ])),
@@ -359,9 +449,9 @@ class _StudioState extends State<Studio> {
           child:InkWell(borderRadius:BorderRadius.circular(16),onTap:busy||!ready?null:generate,
             child:SizedBox(height:50,child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[
               const Icon(Icons.auto_awesome,color:Colors.white,size:19),const SizedBox(width:8),
-              Text(writingLyrics?'正在创作歌词…':busy?'正在创作…':pending!=null?'继续获取作品':'生成音乐',style:const TextStyle(color:Colors.white,fontSize:16,fontWeight:FontWeight.w600))
+              Text(writingLyrics?'正在创作歌词…':busy?'正在创作…':pending!=null?'继续获取作品':'生成${duration<60?"$duration秒":"${duration~/60}分钟"}${instrumental?"纯音乐":"歌曲"}',style:const TextStyle(color:Colors.white,fontSize:16,fontWeight:FontWeight.w600))
             ]))))),
-      if(busy) const Padding(padding:EdgeInsets.only(top:8),child:LinearProgressIndicator()),
+      if(busy) Padding(padding:const EdgeInsets.only(top:8),child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[const MuseWave(),const SizedBox(width:12),Text(writingLyrics?'AI 正在写词':'正在创作',style:const TextStyle(color:purple))])),
       if(!busy && pending!=null) TextButton(onPressed:forgetPending,child:const Text('放弃获取原任务')),
       if(status.isNotEmpty) Padding(padding:const EdgeInsets.only(top:6),child:InkWell(onTap:()=>showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('任务信息'),content:SingleChildScrollView(child:SelectableText(status)),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('关闭'))])),child:Text(status,textAlign:TextAlign.center,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12)))),
     ])),
@@ -369,13 +459,15 @@ class _StudioState extends State<Studio> {
   Widget worksPage() => ListView(padding:const EdgeInsets.all(20),children:[
     const Text('我的作品',style:TextStyle(fontSize:27,fontWeight:FontWeight.bold,color:Color(0xff302044))),
     const SizedBox(height:16),
+    TextField(controller:search,decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'搜索歌曲名称')),
+    const SizedBox(height:12),
     if(works.isEmpty) panel(const Text('还没有作品，去创作第一首音乐吧。')),
-    for(final w in works) Padding(padding:const EdgeInsets.only(bottom:10),child:panel(Row(children:[
+    for(final w in works.where((w)=>w['name'].toString().toLowerCase().contains(search.text.trim().toLowerCase()))) Padding(padding:const EdgeInsets.only(bottom:10),child:panel(Row(children:[
       Container(width:48,height:48,decoration:BoxDecoration(color:const Color(0xffede5f7),borderRadius:BorderRadius.circular(12)),child:const Icon(Icons.music_note,color:purple)),
-      const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(w['name'].toString(),maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontWeight:FontWeight.w600)),Text('AI 生成 · ${w['duration']} 秒')])),
+      const SizedBox(width:12),Expanded(child:InkWell(onTap:()=>showPlayer(w),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(w['name'].toString(),maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontWeight:FontWeight.w600)),Text('AI 生成 · ${w['duration']} 秒')]))),
       StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,s)=>IconButton(onPressed:()=>play(w),icon:Icon(playing==w['file'] && s.data?.playing==true && s.data?.processingState!=ProcessingState.completed?Icons.pause_circle:Icons.play_circle,color:purple,size:32))),
       Builder(builder:(anchor)=>PopupMenuButton<String>(onSelected:(a)=>action(a,w,anchor),itemBuilder:(c)=>const [
-        PopupMenuItem(value:'share',child:Text('分享 / 导出音频')),PopupMenuItem(value:'lyrics',child:Text('导出歌词')),PopupMenuItem(value:'rename',child:Text('重命名')),PopupMenuItem(value:'delete',child:Text('删除作品'))])),
+        PopupMenuItem(value:'detail',child:Text('播放与歌词')),PopupMenuItem(value:'recreate',child:Text('再次创作')),PopupMenuItem(value:'share',child:Text('分享 / 导出音频')),PopupMenuItem(value:'lyrics',child:Text('导出歌词')),PopupMenuItem(value:'rename',child:Text('重命名')),PopupMenuItem(value:'delete',child:Text('删除作品'))])),
     ]))),
     if(playing!=null) StreamBuilder<Duration>(stream:player.positionStream,builder:(c,s){
       final total=player.duration?.inMilliseconds??0;
@@ -409,5 +501,15 @@ class _StudioState extends State<Studio> {
                 const SizedBox(height:3),Text(entry.value.$2,style:TextStyle(fontSize:11,fontWeight:tab==entry.key?FontWeight.w600:FontWeight.w400,color:tab==entry.key?purple:const Color(0xffaa9cbd)))
               ])))))
         ]))))); 
-  @override void dispose(){ player.dispose(); songName.dispose(); prompt.dispose();lyrics.dispose();custom.dispose();address.dispose();token.dispose();super.dispose(); }
+  @override void dispose(){ draftTimer?.cancel(); player.dispose(); search.dispose(); songName.dispose(); prompt.dispose();lyrics.dispose();custom.dispose();address.dispose();token.dispose();super.dispose(); }
+}
+
+class MuseWave extends StatefulWidget {
+  const MuseWave({super.key});
+  @override State<MuseWave> createState()=>_MuseWaveState();
+}
+class _MuseWaveState extends State<MuseWave> with SingleTickerProviderStateMixin {
+  late final AnimationController anim=AnimationController(vsync:this,duration:const Duration(milliseconds:1500))..repeat();
+  @override Widget build(BuildContext context)=>AnimatedBuilder(animation:anim,builder:(c,_)=>SizedBox(height:34,child:Row(mainAxisSize:MainAxisSize.min,children:List.generate(9,(i)=>Container(width:4,height:8+24*(0.5+0.5*math.sin(anim.value*math.pi*2+i*0.75)),margin:const EdgeInsets.symmetric(horizontal:2),decoration:BoxDecoration(color:purple.withValues(alpha:0.65+0.035*i),borderRadius:BorderRadius.circular(5)))))));
+  @override void dispose(){anim.dispose();super.dispose();}
 }

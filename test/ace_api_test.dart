@@ -22,7 +22,7 @@ void main() {
     final api = AceApi('http://192.168.1.10:8001',client:MockClient((r) async {
       expect(r.url.path,'/v1/muse/lyrics');
       expect(jsonDecode(r.body)['duration'],30);
-      return http.Response(jsonEncode({'code':200,'data':{'lyrics':'[Verse]\\n咖啡香'}}),200);
+      return http.Response(jsonEncode({'code':200,'data':{'lyrics':'[Verse]\\n咖啡香'}}),200,headers:{'content-type':'application/json; charset=utf-8'});
     }));
     addTearDown(api.close);
     final lyrics=await api.createLyrics(prompt:'咖啡店',style:'流行',duration:30,voice:'自动');
