@@ -194,6 +194,21 @@ class _StudioState extends State<Studio> {
     } catch (e) { if (mounted) setState(() => connection = '连接失败：$e'); }
     finally { a?.close(); if (mounted) setState(() => checking = false); }
   }
+  String newRequestId()=>List.generate(24,(_)=>math.Random.secure().nextInt(256).toRadixString(16).padLeft(2,'0')).join();
+  Future<void> savePending(Map<String,dynamic> job) async{
+    final p=prefs??await SharedPreferences.getInstance();
+    if(!await p.setString('pending_task',jsonEncode(job)))throw Exception('无法保存任务');
+    pending=job;
+  }
+  Future<void> submitIntent(AceApi a,Map<String,dynamic> job) async{
+    if(job['submitted']!=false)return;
+    final body=Map<String,dynamic>.from(job['payload'] as Map)..['client_request_id']=job['id'];
+    final id=job['kind']=='lyrics'?await a.submitLyrics(body):await a.submit(body);
+    // Legacy API may return a different id. New gateway returns the idempotency id.
+    job['id']=id;job['submitted']=true;
+    await savePending(job);
+    if(mounted)setState((){});
+  }
   Future<void> generateLyrics() async {
     FocusManager.instance.primaryFocus?.unfocus();
     if (busy || !ready || pending != null || instrumental) return;
@@ -215,10 +230,8 @@ class _StudioState extends State<Studio> {
       final p=prefs??await SharedPreferences.getInstance();
       await p.setString('server',address.text.trim());
       await storage.write(key:'api_key',value:token.text.trim());
-      final id=await a.submitLyrics(payload);
-      final job=<String,dynamic>{'id':id,'server':address.text.trim(),'kind':'lyrics','created':DateTime.now().toIso8601String(),'payload':payload,'description':prompt.text.trim(),'draft':draft()};
-      if(!await p.setString('pending_task',jsonEncode(job))) throw Exception('无法保存任务编号：$id');
-      pending=job;
+      final job=<String,dynamic>{'id':newRequestId(),'submitted':false,'server':address.text.trim(),'kind':'lyrics','created':DateTime.now().toIso8601String(),'payload':payload,'description':prompt.text.trim(),'draft':draft()};
+      await savePending(job);await submitIntent(a,job);
       if(mounted){setState((){});unawaited(showTask());await collect(a,job);}
     } catch(e) {
       if (mounted) setState(()=>status='歌词创作失败：$e');
@@ -244,13 +257,9 @@ class _StudioState extends State<Studio> {
       final p = prefs ?? await SharedPreferences.getInstance();
       await p.setString('server', address.text.trim());
       await storage.write(key: 'api_key', value: token.text.trim());
-      final id = await a.submit(payload);
-      final job = <String,dynamic>{'id':id,'server':address.text.trim(),
+      final job = <String,dynamic>{'id':newRequestId(),'submitted':false,'server':address.text.trim(),
         'created':DateTime.now().toIso8601String(),'description':description,'name':songName.text.trim().isEmpty ? description.characters.take(20).toString() : songName.text.trim(),'payload':payload,'draft':draft()};
-      if (!await p.setString('pending_task',jsonEncode(job))) {
-        throw Exception('无法保存任务编号：$id');
-      }
-      pending = job;
+      await savePending(job);await submitIntent(a,job);
       if (!mounted) return;
       setState((){}); unawaited(showTask());
       await collect(a,job);
@@ -265,6 +274,7 @@ class _StudioState extends State<Studio> {
     AceApi? a;
     try {
       a = AceApi(job['server'] as String,key:token.text.trim());
+      await submitIntent(a,job);
       await collect(a,job);
     } catch(e) {
       if (mounted) setState(() => status = pending == null ? '生成失败：$e' : '任务已保留，可继续获取：$e');
@@ -388,6 +398,7 @@ class _StudioState extends State<Studio> {
   Future<void> cancelPending() async {
     final job=pending;
     if(job==null || cancelling)return;
+    if(job['submitted']==false){notify('提交结果尚未确认，请先继续获取任务');return;}
     final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('取消创作？'),content:const Text('将请求服务器停止此任务。'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('继续创作')),TextButton(onPressed:()=>Navigator.pop(c,true),child:const Text('取消创作'))]));
     if(yes!=true || !mounted || pending!=job)return;
     setState(()=>cancelling=true);
@@ -400,6 +411,11 @@ class _StudioState extends State<Studio> {
       if(!busy && pending==job) await resumePending();
     }catch(e){notify('无法确认取消：$e');}
     finally{a?.close();if(mounted)setState(()=>cancelling=false);}
+  }
+  Future<void> discardMissing() async {
+    final job=pending;if(job==null||busy)return;
+    final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('清除本地任务记录？'),content:const Text('仅清除本地记录，不保证服务器任务停止。只有确认服务器不存在此任务时使用。'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('返回')),TextButton(onPressed:()=>Navigator.pop(c,true),child:const Text('清除'))]));
+    if(yes==true&&mounted&&pending==job&&!busy){await clearPending();setState(()=>status='已清除本地任务记录');}
   }
   Future<void> modelSettings() async {
     if(busy||checking)return;
@@ -651,6 +667,7 @@ class _StudioState extends State<Studio> {
             ]))))),
       if(busy) Padding(padding:const EdgeInsets.only(top:8),child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[const MuseWave(),const SizedBox(width:12),Text(writingLyrics?'AI 正在写词':'正在创作',style:const TextStyle(color:purple))])),
       if(pending!=null) Row(mainAxisAlignment:MainAxisAlignment.center,children:[TextButton(onPressed:showTask,child:const Text('查看创作任务')),TextButton(onPressed:cancelling?null:cancelPending,child:Text(cancelling?'正在取消…':'取消创作'))]),
+      if(pending!=null&&!busy)TextButton(onPressed:discardMissing,child:const Text('清除失效任务记录')),
       if(status.isNotEmpty) Padding(padding:const EdgeInsets.only(top:6),child:InkWell(onTap:()=>showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('任务信息'),content:SingleChildScrollView(child:SelectableText(status)),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('关闭'))])),child:Text(status,textAlign:TextAlign.center,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12)))),
     ])),
   ]);

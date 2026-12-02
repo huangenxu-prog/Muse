@@ -2,6 +2,12 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
+class AceRequestError implements Exception {
+  final int code; final String message;
+  const AceRequestError(this.code,this.message);
+  @override String toString()=>message;
+}
+
 class AceTaskCancelled implements Exception { const AceTaskCancelled(); }
 
 class AceTaskFailed implements Exception {
@@ -46,7 +52,9 @@ class AceApi {
     final res = await client.send(req).then(http.Response.fromStream)
         .timeout(timeout);
     if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw Exception('服务器 HTTP ${res.statusCode}');
+      String message='服务器 HTTP ${res.statusCode}';
+      try{final value=jsonDecode(utf8.decode(res.bodyBytes));if(value is Map && value['detail'] is String)message=value['detail'] as String;}catch(_){}
+      throw AceRequestError(res.statusCode,message);
     }
     final json = jsonDecode(utf8.decode(res.bodyBytes));
     if (json is Map && json['code'] != null && json['code'] != 200) {

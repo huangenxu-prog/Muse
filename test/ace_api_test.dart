@@ -75,6 +75,11 @@ void main() {
     expect(await api.cancel('abc'),'cancelling');
     await expectLater(api.query('abc'),throwsA(isA<AceTaskCancelled>()));
   });
+  test('server errors keep status and useful message', () async {
+    final api=AceApi('http://192.168.1.10:8001',client:MockClient((r)async=>http.Response('{"detail":"queue full"}',429)));
+    addTearDown(api.close);
+    await expectLater(api.submit({'prompt':'x'}),throwsA(isA<AceRequestError>().having((e)=>e.code,'code',429)));
+  });
   test('failed generation surfaces error', () async {
     final api = AceApi('http://192.168.1.10:8001',client:MockClient((_) async =>
       http.Response('{"code":200,"data":[{"status":2,"result":"failed"}]}',200)));

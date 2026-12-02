@@ -5,6 +5,7 @@ Only use on a trusted LAN, not a public server.
 import json
 import os
 import secrets
+import re
 import subprocess
 import sys
 import threading
@@ -52,9 +53,11 @@ child=None
 engine_health={}
 stop=False
 for j in jobs.values():
-    if j["state"] in ("queued","running","cancelling"):
+    if j["state"]=="queued":
+        queue.append(j["id"])
+    elif j["state"] in ("running","cancelling"):
         j["state"]="failed"
-        j["error"]="服务曾重启，请重新提交创作"
+        j["error"]="服务曾重启，运行中的任务已中断，请重新提交创作"
 write(STATE,jobs)
 
 def auth(value,admin=False):
@@ -229,10 +232,17 @@ async def lifespan(app):
 app=FastAPI(lifespan=lifespan)
 class Ids(BaseModel):task_id_list:list[str]=Field(max_length=50)
 class JobID(BaseModel):task_id:str
-def submit(kind,payload):
+def submit(kind,payload,request_id=None):
     with cv:
+        if request_id is not None and (not isinstance(request_id,str) or not re.fullmatch(r"[a-f0-9]{48}",request_id)):
+            raise HTTPException(422,"请求编号不合法")
+        if request_id and request_id in jobs:
+            previous=jobs[request_id]
+            if previous["kind"]!=kind or previous["payload"]!=payload:
+                raise HTTPException(409,"请求编号已用于不同任务")
+            return envelope({"task_id":request_id})
         if len(queue)>=config["queue_limit"]:raise HTTPException(429,"队列已满")
-        ident=secrets.token_hex(24)
+        ident=request_id or secrets.token_hex(24)
         jobs[ident]={"id":ident,"kind":kind,"state":"queued","payload":payload,"config":dict(config),"created":time.time(),"result":[],"error":""}
         queue.append(ident);save();cv.notify_all()
         return envelope({"task_id":ident})
@@ -254,12 +264,16 @@ def release(body:dict,authorization:str=Header(default="")):
     p={k:v for k,v in body.items() if k in allowed}
     if not isinstance(p.get("prompt"),str) or not p["prompt"].strip():raise HTTPException(422,"缺少音乐描述")
     p["batch_size"]=1
-    return submit("music",p)
+    p["thinking"]=False
+    for k in ("use_cot_lyrics","use_cot_caption","use_cot_metas","use_cot_language"):p[k]=False
+    duration=p.get("audio_duration",30)
+    if isinstance(duration,bool) or not isinstance(duration,(int,float)) or not 10<=duration<=600:raise HTTPException(422,"歌曲时长不合法")
+    return submit("music",p,body.get("client_request_id"))
 @app.post("/v1/muse/lyrics_task")
 def lyrics_task(body:dict,authorization:str=Header(default="")):
     auth(authorization)
     if not isinstance(body.get("prompt"),str) or not body["prompt"].strip():raise HTTPException(422,"缺少音乐描述")
-    return submit("lyrics",{k:v for k,v in body.items() if k in {"prompt","style","duration","voice"}})
+    return submit("lyrics",{k:v for k,v in body.items() if k in {"prompt","style","duration","voice"}},body.get("client_request_id"))
 @app.post("/query_result")
 def query(body:Ids,authorization:str=Header(default="")):
     auth(authorization)

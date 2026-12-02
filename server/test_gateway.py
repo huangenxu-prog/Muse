@@ -38,6 +38,14 @@ class QueueTest(unittest.TestCase):
                 self.assertEqual(c.get("/v1/muse/config").status_code,401)
                 a=c.post("/release_task",json={"prompt":"music"}).json()["data"]["task_id"]
                 self.assertTrue(started.wait(3))
+                rid="a"*48
+                req={"prompt":"dedup lyrics","client_request_id":rid}
+                first=c.post("/v1/muse/lyrics_task",json=req).json()["data"]["task_id"]
+                second=c.post("/v1/muse/lyrics_task",json=req).json()["data"]["task_id"]
+                self.assertEqual(first,second)
+                self.assertEqual(list(g.queue).count(rid),1)
+                self.assertEqual(c.post("/v1/muse/lyrics_task",json={**req,"prompt":"different"}).status_code,409)
+                c.post("/v1/muse/cancel",json={"task_id":rid})
                 b=c.post("/v1/muse/lyrics_task",json={"prompt":"lyrics"}).json()["data"]["task_id"]
                 z=c.post("/v1/muse/lyrics_task",json={"prompt":"cancel queued"}).json()["data"]["task_id"]
                 self.assertEqual(query(c,b)["state"],"queued")
