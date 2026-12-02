@@ -182,7 +182,7 @@ class _EngineSettingsPageState extends State<EngineSettingsPage>{
         row('运行方案',preset,locked?null:presets),
         row('音乐推理设备',_device(value('device')),locked?null:()=>choose('推理设备','device',const ['auto','cpu','cuda'],_device)),
         row('音乐计算精度',_dtype(value('dtype')),locked?null:()=>choose('计算精度','dtype',const ['auto','float32','float16','bfloat16'],_dtype)),
-        row('最大排队任务',value('queue_limit'),locked?null:()=>number('最大排队任务','queue_limit','服务端待执行任务数量上限，不代表同时推理的数量。')),
+
         row('高级推理参数','',locked?null:()async{
           final result=await Navigator.push<Map<String,dynamic>>(context,MaterialPageRoute(builder:(_)=>_AdvancedPage(initial:cfg)));
           if(result!=null&&mounted&&!locked)setState(()=>cfg.addAll(result));

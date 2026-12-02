@@ -36,7 +36,7 @@ if not KEYFILE.exists():
     KEYFILE.write_text(secrets.token_urlsafe(32),encoding="utf-8")
 ADMIN=KEYFILE.read_text(encoding="utf-8").strip()
 ACCESS=os.environ.get("ACESTEP_API_KEY","")
-DEFAULT={"music_model":"acestep-v15-turbo","lyrics_model":"acestep-5Hz-lm-0.6B","device":"cpu","dtype":"float32","offload":False,"dit_offload":False,"queue_limit":20,"audio_format":"wav","steps":8}
+DEFAULT={"music_model":"acestep-v15-turbo","lyrics_model":"acestep-5Hz-lm-0.6B","device":"cpu","dtype":"float32","offload":False,"dit_offload":False,"queue_limit":1,"audio_format":"wav","steps":8}
 def read(path,default):
     try: return json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError: return default
@@ -234,7 +234,7 @@ def worker():
             signature=(j["kind"],j["config"])
             if j["kind"]=="lyrics" and j["config"]["lyrics_model"]=="off":
                 initialized=True
-                raise RuntimeError("歌词模型已关闭，可在我的页面启用")
+                raise RuntimeError("歌词模型已关闭，可在设置中启用")
             if last_cfg!=signature:terminate()
             health=ensure_engine(j);last_cfg=signature
             if j["kind"]=="lyrics" and not health.get("llm_initialized"):
@@ -298,7 +298,7 @@ def submit(kind,payload,request_id=None):
             if previous["kind"]!=kind or previous["payload"]!=payload:
                 raise HTTPException(409,"请求编号已用于不同任务")
             return envelope({"task_id":request_id})
-        if len(queue)>=config["queue_limit"]:raise HTTPException(429,"队列已满")
+        if active is not None or queue:raise HTTPException(409,"已有创作任务进行中，请先完成或取消当前任务")
         ident=request_id or secrets.token_hex(24)
         jobs[ident]={"id":ident,"kind":kind,"state":"queued","payload":payload,"config":dict(config),"created":time.time(),"result":[],"error":""}
         queue.append(ident);save();cv.notify_all()
@@ -306,7 +306,7 @@ def submit(kind,payload,request_id=None):
 @app.get("/health")
 def health():
     # Gateway readiness is different from lazy-loaded model readiness.
-    return envelope({"status":"ok","service":"MUSE","models_initialized":bool(engine_health.get("models_initialized") and child and child.poll() is None),"llm_initialized":bool(engine_health.get("llm_initialized") and child and child.poll() is None),"gateway":True,"idempotent_submit":True,"llm_configured":config["lyrics_model"]!="off"})
+    return envelope({"status":"ok","service":"MUSE","models_initialized":bool(engine_health.get("models_initialized") and child and child.poll() is None),"llm_initialized":bool(engine_health.get("llm_initialized") and child and child.poll() is None),"gateway":True,"idempotent_submit":True,"single_task":True,"llm_configured":config["lyrics_model"]!="off"})
 @app.get("/v1/muse/stats")
 def stats(authorization:str=Header(default="")):
     auth(authorization,True)
