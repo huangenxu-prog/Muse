@@ -73,7 +73,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   List<Map<String,dynamic>> musicJobs=[];
   final monitoring=<Map<String,dynamic>>{};
   final cancellingMusic=<Map<String,dynamic>>{};
-  bool submittingMusic=false, taskCenterOpen=false;
+  bool submittingMusic=false;
   Future<void> jobWrites=Future<void>.value();
   bool isTerminal(Map<String,dynamic> j)=>['succeeded','failed','cancelled','discarded'].contains(j['phase']);
   int get activeMusic=>musicJobs.where((j)=>!isTerminal(j)).length;
@@ -257,6 +257,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     updateJob(j,message,phase:phase);
     if(j['kind']=='lyrics'){await clearPending();}
     else{await saveMusicJobs();}
+    if(phase=='failed'&&mounted&&!taskViewOpen)notify(message);
   }
   Future<void> savePending(Map<String,dynamic> job) async{
     if(job['kind']!='lyrics'){
@@ -352,7 +353,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       await collect(a,job);
     }catch(e){
       if(!isTerminal(job)){
-        if(e is AceRequestError&&[401,403,409,422,429].contains(e.code)&&job['submitted']==false){await finishJob(job,'failed','生成失败：$e');if(mounted&&!taskViewOpen)notify(job['message'].toString());}
+        if(e is AceRequestError&&[401,403,409,422,429].contains(e.code)&&job['submitted']==false){await finishJob(job,'failed','生成失败：$e');}
         else updateJob(job,'任务已保留，可继续获取：$e',phase:'retry');
       }
       try{await saveMusicJobs();}catch(_){}
@@ -511,7 +512,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
               const SizedBox(height:16),
               SizedBox(width:double.infinity,child:FilledButton(onPressed:(){if(success&&lyricJob)viewLyrics=true;Navigator.pop(ctx);},child:Text(success&&lyricJob?'查看歌词':'关闭')))
             ],
-          ])))));
+          ]))));
         })
       ));
     }finally{
@@ -556,32 +557,6 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if(yes==true&&mounted&&!monitoring.contains(j)&&!isTerminal(j)){
       await finishJob(j,'discarded','已清除本地记录，服务器状态未知');
     }
-  }
-  Future<void> showTaskCenter() async{
-    if(taskCenterOpen||!mounted)return;taskCenterOpen=true;
-    try{
-      await showModalBottomSheet<void>(context:context,isScrollControlled:true,showDragHandle:true,builder:(ctx)=>SafeArea(child:SizedBox(
-        height:MediaQuery.sizeOf(ctx).height*.68,child:StreamBuilder<int>(stream:Stream.periodic(const Duration(milliseconds:500),(v)=>v),builder:(c,s){
-          return ListView(padding:const EdgeInsets.fromLTRB(18,4,18,24),children:[
-            Text('创作任务 · $activeMusic 个进行中',style:const TextStyle(fontSize:23,fontWeight:FontWeight.bold)),
-            const SizedBox(height:12),
-            if(pending!=null)ListTile(leading:Icon(Icons.auto_awesome,color:accent),title:Text('AI 歌词创作'),subtitle:Text(status),onTap:(){Navigator.pop(ctx);unawaited(showTask());},trailing:!busy?TextButton(onPressed:resumePending,child:const Text('继续获取')):null),
-            if(musicJobs.isEmpty&&pending==null)const Text('还没有创作任务'),
-            for(final j in musicJobs)Card(child:Padding(padding:const EdgeInsets.all(10),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-              ListTile(contentPadding:EdgeInsets.zero,leading:Icon(isTerminal(j)?j['phase']=='succeeded'?Icons.check_circle:Icons.info_outline:Icons.music_note,color:accent),title:Text((j['name']??j['description']).toString()),subtitle:Text(j['message']?.toString()??'等待连接'),onTap:(){Navigator.pop(ctx);unawaited(showTask(j));}),
-              Wrap(spacing:8,children:[
-                if(!isTerminal(j)&&!monitoring.contains(j))TextButton(onPressed:()=>monitorMusic(j),child:const Text('继续获取')),
-                if(!isTerminal(j)&&j['submitted']!=false)TextButton(onPressed:cancellingMusic.contains(j)?null:()=>cancelMusic(j),child:const Text('取消')),
-                if(!isTerminal(j)&&!monitoring.contains(j))TextButton(onPressed:()=>discardMusicRecord(j),child:const Text('清除失效记录')),
-                if(j['phase']=='failed'||j['phase']=='cancelled')TextButton(onPressed:busy?null:(){final d=j['draft'];if(d is Map){setState((){applyDraft(Map<String,dynamic>.from(d));tab=0;});Navigator.pop(ctx);unawaited(saveDraft());}},child:const Text('恢复草稿')),
-                if(isTerminal(j))TextButton(onPressed:()async{musicJobs.remove(j);await saveMusicJobs();if(mounted)setState((){});},child:const Text('清除记录')),
-                if(j['phase']=='succeeded')TextButton(onPressed:(){Navigator.pop(ctx);setState(()=>tab=1);},child:const Text('查看作品'))
-              ])
-            ])))
-          ]);
-        })
-      )));
-    }finally{taskCenterOpen=false;}
   }
   Future<void> cancelPending() async {
     final job=pending;
