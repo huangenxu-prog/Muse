@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
+class AceTaskCancelled implements Exception { const AceTaskCancelled(); }
+
 class AceTaskFailed implements Exception {
   final String message;
   const AceTaskFailed(this.message);
@@ -52,7 +54,21 @@ class AceApi {
     }
     return json is Map && json.containsKey('data') ? json['data'] : json;
   }
+  String taskState='';
+  int ahead=0;
   Future<void> health() async { await _request('/health'); }
+  Future<String> submitLyrics(Map<String,dynamic> payload) async {
+    final data=await _request('/v1/muse/lyrics_task',payload);
+    if(data is! Map || data['task_id'] is! String) throw const FormatException('未收到歌词任务编号');
+    return data['task_id'] as String;
+  }
+  Future<String> cancel(String id) async {
+    final data=await _request('/v1/muse/cancel',{'task_id':id});
+    if(data is! Map || data['state'] is! String) throw const FormatException('未收到取消状态');
+    return data['state'] as String;
+  }
+  Future<Map<String,dynamic>> readConfig() async => Map<String,dynamic>.from(await _request('/v1/muse/config') as Map);
+  Future<void> saveConfig(Map<String,dynamic> cfg) async { await _request('/v1/muse/config',cfg); }
   Future<String> createLyrics({required String prompt, required String style, required int duration, required String voice}) async {
     final data = await _request('/v1/muse/lyrics', {
       'prompt': prompt, 'style': style, 'duration': duration, 'voice': voice,
@@ -98,6 +114,9 @@ class AceApi {
     final data = await _request('/query_result', {'task_id_list': [id]});
     if (data is! List || data.isEmpty) throw const FormatException('任务状态为空');
     final task = Map<String,dynamic>.from(data.first as Map);
+    taskState=task['state']?.toString()??'';
+    ahead=task['ahead'] is int ? task['ahead'] as int : 0;
+    if(task['status']==3) throw const AceTaskCancelled();
     if (task['status'] == 2) throw AceTaskFailed('${task['result'] ?? ''}');
     if (task['status'] != 1) return null;
     final raw = task['result'];

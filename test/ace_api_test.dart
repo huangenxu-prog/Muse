@@ -64,6 +64,17 @@ void main() {
     expect(() => AceApi.audioExtension(utf8.encode('{"error":"missing"}')), throwsFormatException);
     expect(() => AceApi.audioExtension([]), throwsFormatException);
   });
+  test('queued lyrics and confirmed cancel', () async {
+    final api=AceApi('http://192.168.1.10:8001',client:MockClient((r) async{
+      if(r.url.path=='/v1/muse/lyrics_task')return http.Response('{"code":200,"data":{"task_id":"abc"}}',200);
+      if(r.url.path=='/v1/muse/cancel')return http.Response('{"code":200,"data":{"state":"cancelling"}}',200);
+      return http.Response('{"code":200,"data":[{"status":3,"state":"cancelled"}]}',200);
+    }));
+    addTearDown(api.close);
+    expect(await api.submitLyrics({'prompt':'test'}),'abc');
+    expect(await api.cancel('abc'),'cancelling');
+    await expectLater(api.query('abc'),throwsA(isA<AceTaskCancelled>()));
+  });
   test('failed generation surfaces error', () async {
     final api = AceApi('http://192.168.1.10:8001',client:MockClient((_) async =>
       http.Response('{"code":200,"data":[{"status":2,"result":"failed"}]}',200)));

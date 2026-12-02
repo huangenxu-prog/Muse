@@ -43,7 +43,8 @@ class _StudioState extends State<Studio> {
   final player = AudioPlayer();
   SharedPreferences? prefs;
   Map<String,dynamic>? pending;
-  bool ready = false;
+  bool ready = false, cancelling = false;
+  final adminKey = TextEditingController();
   List<Map<String,dynamic>> works = [];
   int tab = 0, duration = 30;
   String style = '自动', voice = '自动', status = '', connection = '';
@@ -102,13 +103,14 @@ class _StudioState extends State<Studio> {
     try {
       final p = await SharedPreferences.getInstance();
       final key = await storage.read(key: 'api_key') ?? '';
+      final admin = await storage.read(key:'admin_key') ?? '';
       final raw = p.getString('works') ?? '[]';
       final list = (jsonDecode(raw) as List).map((e) => Map<String,dynamic>.from(e as Map)).toList();
       if (!mounted) return;
       final saved = p.getString('pending_task');
       final job = saved == null ? null : Map<String,dynamic>.from(jsonDecode(saved) as Map);
       setState(() {
-        prefs=p; works=list; address.text=p.getString('server')??''; token.text=key; pending=job;
+        prefs=p; works=list; address.text=p.getString('server')??''; token.text=key; adminKey.text=admin; pending=job;
         try { final d=p.getString('draft'); if(d!=null) applyDraft(Map<String,dynamic>.from(jsonDecode(d) as Map)); } catch(_) {}
         ready=true;
       });
@@ -151,10 +153,16 @@ class _StudioState extends State<Studio> {
     AceApi? a;
     try {
       a = api();
-      final text = await a.createLyrics(prompt:prompt.text.trim(), style:style=='自定义'?custom.text.trim():style=='自动'?'':style,
-        duration:duration,voice:voice);
-      if (!mounted) return;
-      setState(() { previousLyrics=lyrics.text; lyrics.text=text; status='歌词已生成，可直接修改后生成音乐'; }); await saveDraft();
+      final payload=<String,dynamic>{'prompt':prompt.text.trim(),'style':style=='自定义'?custom.text.trim():style=='自动'?'':style,
+        'duration':duration,'voice':voice};
+      final p=prefs??await SharedPreferences.getInstance();
+      await p.setString('server',address.text.trim());
+      await storage.write(key:'api_key',value:token.text.trim());
+      final id=await a.submitLyrics(payload);
+      final job=<String,dynamic>{'id':id,'server':address.text.trim(),'kind':'lyrics','payload':payload,'description':prompt.text.trim(),'draft':draft()};
+      if(!await p.setString('pending_task',jsonEncode(job))) throw Exception('无法保存任务编号：$id');
+      pending=job;
+      if(mounted){setState((){});await collect(a,job);}
     } catch(e) {
       if (mounted) setState(()=>status='歌词创作失败：$e');
     } finally { a?.close(); if(mounted) setState(() { busy=false; writingLyrics=false; }); }
@@ -195,14 +203,14 @@ class _StudioState extends State<Studio> {
   Future<void> resumePending() async {
     final job = pending;
     if (!mounted || busy || job == null) return;
-    setState(() { busy = true; status = '正在恢复创作任务…'; });
+    setState(() { busy = true; writingLyrics=job['kind']=='lyrics'; status = '正在恢复创作任务…'; });
     AceApi? a;
     try {
       a = AceApi(job['server'] as String,key:token.text.trim());
       await collect(a,job);
     } catch(e) {
       if (mounted) setState(() => status = pending == null ? '生成失败：$e' : '任务已保留，可继续获取：$e');
-    } finally { a?.close(); if(mounted) setState(() => busy = false); }
+    } finally { a?.close(); if(mounted) setState(() {busy = false;writingLyrics=false;}); }
   }
   Future<void> clearPending() async {
     final p = prefs ?? await SharedPreferences.getInstance();
@@ -213,7 +221,8 @@ class _StudioState extends State<Studio> {
     final id = job['id'] as String;
     final description = job['description'] as String;
     final payload = Map<String,dynamic>.from(job['payload'] as Map);
-    setState(() => status = '正在排队或生成音乐…');
+    final isLyrics=job['kind']=='lyrics';
+    setState(() => status = isLyrics?'正在排队或生成歌词…':'正在排队或生成音乐…');
     List<Map<String,dynamic>>? result;
     final deadline = DateTime.now().add(const Duration(minutes: 45));
     int failures = 0;
@@ -222,7 +231,11 @@ class _StudioState extends State<Studio> {
         result = await a.query(id);
         failures = 0;
         if (result != null) break;
-        if (mounted && status != '正在排队或生成音乐…') setState(() => status = '正在排队或生成音乐…');
+        if(mounted) setState(()=>status=a.taskState=='cancelling'?'正在停止服务器任务…':a.taskState=='queued'?'排队中 · 前方 ${a.ahead} 个任务':isLyrics?'正在生成歌词…':'正在生成音乐…');
+      } on AceTaskCancelled {
+        await clearPending();
+        if(mounted) setState(()=>status='任务已取消');
+        return;
       } on AceTaskFailed catch(e) {
         await clearPending();
         if (mounted) setState(() => status = '生成失败：$e');
@@ -236,6 +249,12 @@ class _StudioState extends State<Studio> {
     }
     if (!mounted) return;
     if (result == null) throw Exception('等待时间较长，请继续获取原任务');
+    if(isLyrics){
+      final value=result.firstOrNull?['lyrics'];
+      if(value is! String || value.trim().isEmpty) throw const FormatException('歌词为空');
+      previousLyrics=lyrics.text;lyrics.text=value;await saveDraft();await clearPending();
+      if(mounted)setState(()=>status='歌词已生成，可修改后生成音乐');return;
+    }
     setState(() => status = '正在保存作品…');
     final dir = await getApplicationDocumentsDirectory();
     final folder = Directory('${dir.path}/muse_works');
@@ -273,16 +292,59 @@ class _StudioState extends State<Studio> {
     await clearPending();
     if (mounted) { setState(() { status = '创作任务完成'; }); notify('创作完成，前往作品收听'); }
   }
-  Future<void> forgetPending() async {
-    if (busy || pending == null) return;
-    final yes = await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
-      title:const Text('放弃获取此任务？'),
-      content:const Text('只删除手机上的任务记录，不会停止电脑上的音乐生成。'),
-      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('取消')),
-        TextButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('放弃'))]));
-    if (yes != true || !mounted || busy) return;
-    try { await clearPending(); if(mounted) setState(()=>status='已放弃获取原任务'); }
-    catch(e) { notify('操作失败：$e'); }
+  Future<void> cancelPending() async {
+    final job=pending;
+    if(job==null || cancelling)return;
+    final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('取消创作？'),content:const Text('将请求服务器停止此任务。'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('继续创作')),TextButton(onPressed:()=>Navigator.pop(c,true),child:const Text('取消创作'))]));
+    if(yes!=true || !mounted || pending!=job)return;
+    setState(()=>cancelling=true);
+    AceApi? a;
+    try {
+      a=AceApi(job['server'] as String,key:token.text.trim());
+      final state=await a.cancel(job['id'] as String);
+      if(!mounted)return;
+      setState(()=>status=state=='cancelled'?'服务器已确认取消':state=='cancelling'?'正在停止服务器任务…':'任务已经结束，请获取结果');
+      if(!busy && pending==job) await resumePending();
+    }catch(e){notify('无法确认取消：$e');}
+    finally{a?.close();if(mounted)setState(()=>cancelling=false);}
+  }
+  Future<void> modelSettings() async {
+    if(busy||checking)return;
+    if(adminKey.text.trim().isEmpty){notify('请先填写电脑端管理员密钥');return;}
+    AceApi? a;
+    try{
+      a=AceApi(address.text,key:adminKey.text.trim());
+      final data=await a.readConfig();
+      if(!mounted)return;
+      final cfg=Map<String,dynamic>.from(data['config'] as Map);
+      final music=List<String>.from(data['music_models'] as List);
+      final lm=List<String>.from(data['lyrics_models'] as List);
+      final locked=data['busy']==true;
+      final result=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(c,update){
+        Widget select(String label,String key,List<String> values){
+          final options=<String>{cfg[key].toString(),...values}.toList();
+          return DropdownButtonFormField<String>(value:cfg[key].toString(),isExpanded:true,decoration:InputDecoration(labelText:label),
+            items:options.map((v)=>DropdownMenuItem(value:v,child:Text(v,overflow:TextOverflow.ellipsis))).toList(),
+            onChanged:locked?null:(v)=>update(()=>cfg[key]=v));
+        }
+        return AlertDialog(title:const Text('模型设置'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+          if(locked) const Text('有任务正在运行或排队，暂时不可切换。'),
+          select('音乐模型','music_model',music),const SizedBox(height:8),
+          select('歌词模型','lyrics_model',lm),const SizedBox(height:8),
+          select('推理设备','device',['auto','cpu','cuda']),const SizedBox(height:8),
+          select('计算精度','dtype',['auto','float32','float16','bfloat16']),const SizedBox(height:8),
+          select('音频格式','audio_format',['wav','mp3']),
+          SwitchListTile(title:const Text('CPU Offload'),value:cfg['offload']==true,onChanged:locked?null:(v)=>update(()=>cfg['offload']=v)),
+          SwitchListTile(title:const Text('DiT Offload'),value:cfg['dit_offload']==true,onChanged:locked?null:(v)=>update(()=>cfg['dit_offload']=v)),
+          Text('推理步数：${cfg['steps']}'),
+          Slider(value:(cfg['steps'] as num).toDouble().clamp(1,100).toDouble(),min:1,max:100,divisions:99,onChanged:locked?null:(v)=>update(()=>cfg['steps']=v.round())),
+          Text('最大排队：${cfg['queue_limit']}'),
+          Slider(value:(cfg['queue_limit'] as num).toDouble().clamp(1,100).toDouble(),min:1,max:100,divisions:99,onChanged:locked?null:(v)=>update(()=>cfg['queue_limit']=v.round())),
+          const Text('较大模型可能超出当前硬件能力；MP3 需要 FFmpeg。配置在下一任务加载。')
+        ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('关闭')),TextButton(onPressed:locked?null:()=>Navigator.pop(ctx,true),child:const Text('保存'))]);
+      }));
+      if(result==true){await a.saveConfig(cfg);await storage.write(key:'admin_key',value:adminKey.text.trim());notify('模型配置已保存，下次任务生效');}
+    }catch(e){notify('模型设置失败：$e');}finally{a?.close();}
   }
   Future<File> localFile(Map<String,dynamic> w) async {
     final dir = await getApplicationDocumentsDirectory();
@@ -452,7 +514,7 @@ class _StudioState extends State<Studio> {
               Text(writingLyrics?'正在创作歌词…':busy?'正在创作…':pending!=null?'继续获取作品':'生成${duration<60?"$duration秒":"${duration~/60}分钟"}${instrumental?"纯音乐":"歌曲"}',style:const TextStyle(color:Colors.white,fontSize:16,fontWeight:FontWeight.w600))
             ]))))),
       if(busy) Padding(padding:const EdgeInsets.only(top:8),child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[const MuseWave(),const SizedBox(width:12),Text(writingLyrics?'AI 正在写词':'正在创作',style:const TextStyle(color:purple))])),
-      if(!busy && pending!=null) TextButton(onPressed:forgetPending,child:const Text('放弃获取原任务')),
+      if(pending!=null) TextButton(onPressed:cancelling?null:cancelPending,child:Text(cancelling?'正在取消…':'取消创作')),
       if(status.isNotEmpty) Padding(padding:const EdgeInsets.only(top:6),child:InkWell(onTap:()=>showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('任务信息'),content:SingleChildScrollView(child:SelectableText(status)),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('关闭'))])),child:Text(status,textAlign:TextAlign.center,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12)))),
     ])),
   ]);
@@ -483,6 +545,9 @@ class _StudioState extends State<Studio> {
       const SizedBox(height:12),TextField(controller:token,onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,onSubmitted:(_)=>FocusManager.instance.primaryFocus?.unfocus(),enabled:!busy&&!checking&&pending==null,obscureText:true,decoration:const InputDecoration(labelText:'API Key（可选）')),
       const SizedBox(height:12),FilledButton(onPressed:busy||checking||pending!=null?null:check,child:Text(checking?'连接中…':'测试连接并保存')),
       if(connection.isNotEmpty) Text(connection),
+      const SizedBox(height:12),title('模型管理（开发测试）'),const SizedBox(height:8),
+      TextField(controller:adminKey,obscureText:true,decoration:const InputDecoration(labelText:'管理员密钥（电脑 muse_data/admin_key.txt）')),
+      TextButton(onPressed:busy?null:modelSettings,child:const Text('模型与推理设置')),
       const SizedBox(height:8),const Text('手机和电脑接入同一局域网。公网服务器必须使用 HTTPS。'),
     ])),const SizedBox(height:16),panel(const Text('MUSE 0.1 · ACE-Step 1.5\n开发测试版 · 暂不收费')),
   ]);
@@ -501,7 +566,7 @@ class _StudioState extends State<Studio> {
                 const SizedBox(height:3),Text(entry.value.$2,style:TextStyle(fontSize:11,fontWeight:tab==entry.key?FontWeight.w600:FontWeight.w400,color:tab==entry.key?purple:const Color(0xffaa9cbd)))
               ])))))
         ]))))); 
-  @override void dispose(){ draftTimer?.cancel(); player.dispose(); search.dispose(); songName.dispose(); prompt.dispose();lyrics.dispose();custom.dispose();address.dispose();token.dispose();super.dispose(); }
+  @override void dispose(){ draftTimer?.cancel(); player.dispose(); search.dispose(); adminKey.dispose(); songName.dispose(); prompt.dispose();lyrics.dispose();custom.dispose();address.dispose();token.dispose();super.dispose(); }
 }
 
 class MuseWave extends StatefulWidget {
