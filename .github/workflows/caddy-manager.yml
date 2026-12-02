@@ -1,0 +1,25 @@
+name: MUSE Windows manager integration
+on:
+  push:
+    branches: ['server/caddy-manager']
+    paths: ['server/**', '.github/workflows/caddy-manager.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m py_compile server/muse_manager.pyw server/muse_caddy.py
+      - run: python -m unittest server.test_caddy_manager
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MUSE-Caddy-Manager
+          path: |
+            server/muse_manager.pyw
+            server/muse_caddy.py
+            server/README-Caddy.md

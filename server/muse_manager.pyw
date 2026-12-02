@@ -1,6 +1,7 @@
 """Windows local manager; runs through existing Python, no extra runtime.
 Auto-start is per-user at Windows sign-in and opt-in.
 """
+import atexit
 import json
 import os
 import subprocess
@@ -11,6 +12,7 @@ from tkinter import ttk, messagebox
 from pathlib import Path
 import urllib.request
 import winreg
+from muse_caddy import CaddyController
 import queue
 import threading
 try:
@@ -22,6 +24,8 @@ HERE=Path(__file__).resolve().parent
 ROOT=Path(os.environ.get("MUSE_ACE_ROOT",str(HERE))).resolve()
 DATA=ROOT/"muse_data"
 DATA.mkdir(exist_ok=True)
+caddy=CaddyController(ROOT,DATA)
+atexit.register(caddy.stop)
 SETTINGS=DATA/"manager.json"
 try:options=json.loads(SETTINGS.read_text(encoding="utf-8"))
 except (OSError,ValueError):options={}
@@ -35,9 +39,10 @@ started_at=0
 python=ROOT/".venv"/"Scripts"/"python.exe"
 pythonw=ROOT/".venv"/"Scripts"/"pythonw.exe"
 REG=r"Software\Microsoft\Windows\CurrentVersion\Run"
-app=tk.Tk();app.title("MUSE Server");app.geometry("640x540")
+app=tk.Tk();app.title("MUSE Server");app.geometry("660x580")
 status=tk.StringVar(value="已停止")
 details=tk.StringVar(value="等待启动")
+https_status=tk.StringVar(value="外网 HTTPS：未启动")
 auto=tk.BooleanVar(value=False)
 recover=tk.BooleanVar(value=bool(options.get("recover",False)))
 try:
@@ -47,11 +52,20 @@ except OSError:pass
 ttk.Label(app,text="MUSE Server",font=("Segoe UI",22)).pack(pady=12)
 ttk.Label(app,textvariable=status).pack()
 ttk.Label(app,textvariable=details).pack(pady=6)
+ttk.Label(app,textvariable=https_status,wraplength=620).pack(pady=6)
 def request(path,admin=False):
     headers={}
     if admin:headers["Authorization"]="Bearer "+(DATA/"admin_key.txt").read_text(encoding="utf-8").strip()
     with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8001"+path,headers=headers),timeout=.6) as r:
         return json.load(r).get("data",{})
+def access_key():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,"Environment") as key:
+            value=winreg.QueryValueEx(key,"ACESTEP_API_KEY")[0]
+            if isinstance(value,str):return value.strip()
+    except OSError:pass
+    return os.environ.get("ACESTEP_API_KEY","").strip()
+
 def start(reset=True):
     global proc,wanted,attempts,started_at
     if proc and proc.poll() is None:return
@@ -64,9 +78,14 @@ def start(reset=True):
     if not python.exists():messagebox.showerror("MUSE","未找到 ACE-Step .venv");return
     if reset:attempts=0
     wanted=True
+    key=access_key()
+    env=os.environ.copy()
+    env['ACESTEP_API_KEY']=key
+    caddy.reset(key)
+    https_status.set('外网 HTTPS：等待网关启动')
     log=open(DATA/"gateway.log","ab",buffering=0)
     try:
-        proc=subprocess.Popen([str(python),str(HERE/"muse_gateway.py")],cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        proc=subprocess.Popen([str(python),str(HERE/"muse_gateway.py")],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
         started_at=time.monotonic()
         status.set("正在启动")
     except OSError as e:
@@ -75,6 +94,11 @@ def start(reset=True):
 def stop():
     global proc,wanted
     wanted=False
+    if not caddy.stop():
+        https_status.set('外网 HTTPS：'+caddy.status)
+        messagebox.showerror('MUSE','Caddy 未停止，请检查日志')
+        return False
+    https_status.set('外网 HTTPS：已停止')
     if proc and proc.poll() is None:
         subprocess.run(["taskkill","/PID",str(proc.pid),"/T","/F"],capture_output=True,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
         try:proc.wait(timeout=8)
@@ -94,12 +118,19 @@ def refresh():
             h=request("/health")
             if h.get("gateway"):
                 status.set("运行中")
+                https_status.set("外网 HTTPS："+caddy.ensure(recover.get()))
                 s=request("/v1/muse/stats",True).get("jobs",{})
                 details.set(f"音乐模型 {'已加载' if h.get('models_initialized') else '按需加载'} · 排队 {s.get('queued',0)} · 执行 {s.get('running',0)}")
                 if time.monotonic()-started_at>120:attempts=0
             else:status.set("端口服务不匹配")
         except Exception:status.set("启动中 / 连接异常")
     elif wanted and proc:
+        if caddy.running():
+            if not caddy.stop():
+                https_status.set("外网 HTTPS："+caddy.status)
+                app.after(2000,refresh)
+                return
+            https_status.set("外网 HTTPS：网关已退出，Caddy 已停止")
         if recover.get() and attempts<3:
             if time.monotonic()>=retry_at:
                 attempts+=1;retry_at=time.monotonic()+15*attempts;start(False)
@@ -110,6 +141,10 @@ def show_logs():
     f=DATA/"engine.log"
     if not f.exists():f=DATA/"gateway.log"
     if f.exists():os.startfile(str(f))
+def show_caddy_logs():
+    f=DATA/"caddy.log"
+    if f.exists():os.startfile(str(f))
+    else:messagebox.showinfo("MUSE","暂无 Caddy 日志")
 def toggle_auto():
     try:
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER,REG) as key:
@@ -129,7 +164,7 @@ def hide():
     else:
         app.iconify()
 def exit_manager():
-    if proc and proc.poll() is None and not messagebox.askyesno("MUSE","退出管理器并停止服务？"):return
+    if ((proc and proc.poll() is None) or caddy.running()) and not messagebox.askyesno("MUSE","退出管理器并停止服务？"):return
     if not stop():return
     if tray is not None:tray.stop()
     app.destroy()
@@ -152,6 +187,7 @@ def setup_tray():
             pystray.MenuItem("启动服务",dispatch(start)),
             pystray.MenuItem("停止服务",dispatch(stop)),
             pystray.MenuItem("查看日志",dispatch(show_logs)),
+            pystray.MenuItem("HTTPS 日志",dispatch(show_caddy_logs)),
             pystray.MenuItem("退出",dispatch(exit_manager))))
         tray.run_detached()
     except Exception:
@@ -172,7 +208,7 @@ def install_tray():
             tray_actions.put(lambda:button_tray.config(state="normal"))
     threading.Thread(target=install,daemon=True).start()
 bar=ttk.Frame(app);bar.pack(pady=20)
-for label,fn in [("启动服务",start),("停止服务",stop),("重启服务",lambda:stop() and start()),("查看日志",show_logs)]:
+for label,fn in [("启动服务",start),("停止服务",stop),("重启服务",lambda:stop() and start()),("查看日志",show_logs),("HTTPS 日志",show_caddy_logs)]:
     ttk.Button(bar,text=label,command=fn).pack(side="left",padx=5)
 ttk.Checkbutton(app,text="Windows 登录后自动启动服务",variable=auto,command=toggle_auto).pack(pady=5)
 ttk.Checkbutton(app,text="服务异常退出自动恢复（最多3次）",variable=recover,command=save_options).pack(pady=5)
@@ -182,7 +218,7 @@ if tray is None:
     button_tray=ttk.Button(app,text="安装可选系统托盘组件",command=install_tray);button_tray.pack(pady=5)
 ttk.Button(app,text="退出管理器",command=exit_manager).pack(pady=5)
 ttk.Button(app,text="打开配置目录",command=lambda:os.startfile(str(DATA))).pack(pady=5)
-ttk.Label(app,text="管理员密钥在 muse_data/admin_key.txt\n托盘启用后，关闭窗口仅隐藏；退出管理器才停止服务。").pack(pady=10)
+ttk.Label(app,text="管理员密钥在 muse_data/admin_key.txt\nCaddy 复用既有配置、根证书和访问密钥，不需 Shell。\n托盘启用后，关闭窗口仅隐藏；退出管理器才停止服务。").pack(pady=10)
 app.protocol("WM_DELETE_WINDOW",close)
 if "--autostart" in sys.argv:
     app.after(100,start);app.after(200,hide)
