@@ -42,7 +42,7 @@ class _StudioState extends State<Studio> {
   int tab = 0, duration = 30;
   String style = '流行', voice = '自动', status = '', connection = '';
   String? playing;
-  bool instrumental = false, autoLyrics = true, busy = false, checking = false;
+  bool instrumental = false, autoLyrics = false, busy = false, checking = false, writingLyrics = false;
   @override void initState() { super.initState(); load(); }
   Future<void> load() async {
     try {
@@ -77,12 +77,37 @@ class _StudioState extends State<Studio> {
     } catch (e) { if (mounted) setState(() => connection = '连接失败：$e'); }
     finally { a?.close(); if (mounted) setState(() => checking = false); }
   }
+  Future<void> generateLyrics() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    if (busy || !ready || pending != null || instrumental) return;
+    setState(() => autoLyrics = true);
+    if (prompt.text.trim().isEmpty) { notify('请先输入音乐描述，再点击 AI 创作'); return; }
+    if (address.text.trim().isEmpty) { setState(() => tab = 2); notify('请先设置服务器'); return; }
+    if (lyrics.text.trim().isNotEmpty) {
+      final replace = await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+        title:const Text('重新创作歌词？'),content:const Text('新歌词将替换现有歌词，生成失败则保留原文。'),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('取消')),
+          TextButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('重新创作'))]));
+      if (replace != true || !mounted || busy || pending != null) return;
+    }
+    setState(() { busy = true; writingLyrics = true; status = '正在创作歌词…'; });
+    AceApi? a;
+    try {
+      a = api();
+      final text = await a.createLyrics(prompt:prompt.text.trim(), style:style=='自定义'?custom.text.trim():style,
+        duration:duration,voice:voice);
+      if (!mounted) return;
+      setState(() { lyrics.text=text; status='歌词已生成，可直接修改后生成音乐'; });
+    } catch(e) {
+      if (mounted) setState(()=>status='歌词创作失败：$e');
+    } finally { a?.close(); if(mounted) setState(() { busy=false; writingLyrics=false; }); }
+  }
   Future<void> generate() async {
     FocusManager.instance.primaryFocus?.unfocus();
     if (busy || !ready) return;
     if (pending != null) { await resumePending(); return; }
     if (prompt.text.trim().isEmpty) { notify('请输入音乐描述'); return; }
-    if (!instrumental && !autoLyrics && lyrics.text.trim().isEmpty) { notify('请输入歌词'); return; }
+    if (!instrumental && lyrics.text.trim().isEmpty) { notify('请输入歌词，或先点击 AI 创作'); return; }
     if (address.text.trim().isEmpty) { setState(() => tab = 2); notify('请先设置服务器'); return; }
     if (style == '自定义' && custom.text.trim().isEmpty) { notify('请输入自定义风格'); return; }
     AceApi? a;
@@ -91,7 +116,7 @@ class _StudioState extends State<Studio> {
       a = api();
       final description = prompt.text.trim();
       final payload = AceApi.payload(prompt: description, lyrics: lyrics.text,
-        instrumental: instrumental, autoLyrics: autoLyrics, duration: duration,
+        instrumental: instrumental, duration: duration,
         voice: {'自动':'自动','男声':'male vocals','女声':'female vocals','男女合唱':'male and female duet'}[voice]!,
         style: style == '自定义' ? custom.text : style);
       final p = prefs ?? await SharedPreferences.getInstance();
@@ -294,11 +319,11 @@ class _StudioState extends State<Studio> {
       field(prompt,'描述你想创作的音乐，风格、情绪、场景、乐器…',lines:3,limit:500),
       if(!instrumental) ...[
         const SizedBox(height: 6), title('歌词'), const SizedBox(height:6),
-        toggle('AI 创作','自定义歌词',autoLyrics,busy ? null : (v)=>setState(()=>autoLyrics=v)),
+        toggle(writingLyrics?'创作中…':'AI 创作','自定义歌词',autoLyrics,busy || pending != null ? null : (v){
+          if(v) { generateLyrics(); } else { setState(()=>autoLyrics=false); }
+        }),
         const SizedBox(height:8),
-        if(autoLyrics) panel(const Row(children:[Icon(Icons.auto_awesome,color:purple,size:17),SizedBox(width:8),
-          Expanded(child:Text('根据音乐描述自动创作歌词',style:TextStyle(fontSize:13,color:Color(0xff9686aa))))]))
-        else field(lyrics,'输入你的歌词',lines:5),
+        field(lyrics,autoLyrics?'点击 AI 创作生成歌词，也可以直接编辑':'输入你的歌词',lines:5),
         const SizedBox(height:12),
       ],
       title('音乐风格'), const SizedBox(height:6),
@@ -330,11 +355,11 @@ class _StudioState extends State<Studio> {
           child:InkWell(borderRadius:BorderRadius.circular(16),onTap:busy||!ready?null:generate,
             child:SizedBox(height:50,child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[
               const Icon(Icons.auto_awesome,color:Colors.white,size:19),const SizedBox(width:8),
-              Text(busy?'正在创作…':pending!=null?'继续获取作品':'生成音乐',style:const TextStyle(color:Colors.white,fontSize:16,fontWeight:FontWeight.w600))
+              Text(writingLyrics?'正在创作歌词…':busy?'正在创作…':pending!=null?'继续获取作品':'生成音乐',style:const TextStyle(color:Colors.white,fontSize:16,fontWeight:FontWeight.w600))
             ]))))),
       if(busy) const Padding(padding:EdgeInsets.only(top:8),child:LinearProgressIndicator()),
       if(!busy && pending!=null) TextButton(onPressed:forgetPending,child:const Text('放弃获取原任务')),
-      if(status.isNotEmpty) Padding(padding:const EdgeInsets.only(top:6),child:Text(status,textAlign:TextAlign.center,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12))),
+      if(status.isNotEmpty) Padding(padding:const EdgeInsets.only(top:6),child:InkWell(onTap:()=>showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('任务信息'),content:SingleChildScrollView(child:SelectableText(status)),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('关闭'))])),child:Text(status,textAlign:TextAlign.center,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12)))),
     ])),
   ]);
   Widget worksPage() => ListView(padding:const EdgeInsets.all(20),children:[
