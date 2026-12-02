@@ -27,6 +27,18 @@ jobs:
             server/*.pyw
             server/*.bat
             server/*.md
+  windows-server-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Windows syntax and process lifecycle tests
+        run: |
+          python -m pip install fastapi httpx
+          python -m py_compile server/start_muse.py server/lyrics_worker.py server/muse_gateway.py server/muse_manager.pyw
+          python -m unittest server.test_gateway
   mobile:
     strategy:
       fail-fast: false

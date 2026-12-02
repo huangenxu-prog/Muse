@@ -11,6 +11,13 @@ from tkinter import ttk, messagebox
 from pathlib import Path
 import urllib.request
 import winreg
+import queue
+import threading
+try:
+    import pystray
+    from PIL import Image, ImageDraw
+except ImportError:
+    pystray=None
 HERE=Path(__file__).resolve().parent
 ROOT=Path(os.environ.get("MUSE_ACE_ROOT",str(HERE))).resolve()
 DATA=ROOT/"muse_data"
@@ -19,6 +26,8 @@ SETTINGS=DATA/"manager.json"
 try:options=json.loads(SETTINGS.read_text(encoding="utf-8"))
 except (OSError,ValueError):options={}
 proc=None
+tray=None
+tray_actions=queue.SimpleQueue()
 wanted=False
 attempts=0
 retry_at=0
@@ -26,7 +35,7 @@ started_at=0
 python=ROOT/".venv"/"Scripts"/"python.exe"
 pythonw=ROOT/".venv"/"Scripts"/"pythonw.exe"
 REG=r"Software\Microsoft\Windows\CurrentVersion\Run"
-app=tk.Tk();app.title("MUSE Server");app.geometry("640x460")
+app=tk.Tk();app.title("MUSE Server");app.geometry("640x540")
 status=tk.StringVar(value="已停止")
 details=tk.StringVar(value="等待启动")
 auto=tk.BooleanVar(value=False)
@@ -74,6 +83,12 @@ def stop():
     return True
 def refresh():
     global attempts,retry_at
+    while not tray_actions.empty():
+        fn=tray_actions.get()
+        fn()
+        try:
+            if not app.winfo_exists():return
+        except tk.TclError:return
     if proc and proc.poll() is None:
         try:
             h=request("/health")
@@ -106,18 +121,69 @@ def toggle_auto():
     except OSError as e:messagebox.showerror("MUSE",str(e))
 def save_options():
     SETTINGS.write_text(json.dumps({"recover":recover.get()}),encoding="utf-8")
+def restore():
+    app.deiconify();app.lift()
+def hide():
+    if tray is not None:
+        app.withdraw()
+    else:
+        app.iconify()
+def exit_manager():
+    if proc and proc.poll() is None and not messagebox.askyesno("MUSE","退出管理器并停止服务？"):return
+    if not stop():return
+    if tray is not None:tray.stop()
+    app.destroy()
 def close():
-    if proc and proc.poll() is None and not messagebox.askyesno("MUSE","关闭管理窗口并停止服务？"):return
-    if stop():app.destroy()
+    if tray is not None:hide()
+    else:exit_manager()
+def setup_tray():
+    global tray
+    if pystray is None:return
+    try:
+        im=Image.new("RGBA",(64,64),(0,0,0,0))
+        dr=ImageDraw.Draw(im)
+        dr.rounded_rectangle((1,1,62,62),radius=15,fill="#7546cb")
+        for index,height in enumerate([16,28,40,24,12]):
+            x=13+index*8;dr.rounded_rectangle((x,32-height//2,x+4,32+height//2),radius=2,fill="white")
+        def dispatch(fn):
+            return lambda icon,item:tray_actions.put(fn)
+        tray=pystray.Icon("MUSE_Server",im,"MUSE Server",pystray.Menu(
+            pystray.MenuItem("打开 MUSE",dispatch(restore),default=True),
+            pystray.MenuItem("启动服务",dispatch(start)),
+            pystray.MenuItem("停止服务",dispatch(stop)),
+            pystray.MenuItem("查看日志",dispatch(show_logs)),
+            pystray.MenuItem("退出",dispatch(exit_manager))))
+        tray.run_detached()
+    except Exception:
+        tray=None
+def install_tray():
+    if not messagebox.askyesno("MUSE","安装可选系统托盘组件？仅安装 pystray 及其必要依赖，不重新安装 ACE-Step 或模型。"):return
+    button_tray.config(state="disabled")
+    details.set("正在安装托盘组件…")
+    def install():
+        try:
+            result=subprocess.run([str(python),"-m","pip","install","pystray==0.19.5"],capture_output=True,text=True,encoding="utf-8",errors="replace",creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0),timeout=180)
+            if result.returncode!=0:raise RuntimeError(result.stderr[-1000:])
+            tray_actions.put(lambda:messagebox.showinfo("MUSE","托盘组件安装成功，请退出并重新打开管理器。"))
+        except Exception as exc:
+            err=str(exc)
+            tray_actions.put(lambda:messagebox.showerror("MUSE","托盘组件安装失败："+err))
+        finally:
+            tray_actions.put(lambda:button_tray.config(state="normal"))
+    threading.Thread(target=install,daemon=True).start()
 bar=ttk.Frame(app);bar.pack(pady=20)
 for label,fn in [("启动服务",start),("停止服务",stop),("重启服务",lambda:stop() and start()),("查看日志",show_logs)]:
     ttk.Button(bar,text=label,command=fn).pack(side="left",padx=5)
 ttk.Checkbutton(app,text="Windows 登录后自动启动服务",variable=auto,command=toggle_auto).pack(pady=5)
 ttk.Checkbutton(app,text="服务异常退出自动恢复（最多3次）",variable=recover,command=save_options).pack(pady=5)
-ttk.Button(app,text="最小化到任务栏",command=app.iconify).pack(pady=5)
+setup_tray()
+ttk.Button(app,text="最小化到系统托盘" if tray is not None else "最小化到任务栏",command=hide).pack(pady=5)
+if tray is None:
+    button_tray=ttk.Button(app,text="安装可选系统托盘组件",command=install_tray);button_tray.pack(pady=5)
+ttk.Button(app,text="退出管理器",command=exit_manager).pack(pady=5)
 ttk.Button(app,text="打开配置目录",command=lambda:os.startfile(str(DATA))).pack(pady=5)
-ttk.Label(app,text="管理员密钥在 muse_data/admin_key.txt\n关闭窗口会停止本程序启动的服务。").pack(pady=10)
+ttk.Label(app,text="管理员密钥在 muse_data/admin_key.txt\n托盘启用后，关闭窗口仅隐藏；退出管理器才停止服务。").pack(pady=10)
 app.protocol("WM_DELETE_WINDOW",close)
 if "--autostart" in sys.argv:
-    app.after(100,start);app.after(200,app.iconify)
+    app.after(100,start);app.after(200,hide)
 refresh();app.mainloop()

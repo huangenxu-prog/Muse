@@ -110,6 +110,8 @@ def ensure_engine(j):
         if child.poll() is not None:raise RuntimeError("音乐引擎启动失败，请查看 engine.log")
         try:
             h=rpc("/health",timeout=2)
+            if "models_initialized" not in h and "llm_initialized" not in h:
+                raise ValueError("ACE-Step 健康接口版本不兼容，无法确认模型是否加载")
             ready=h.get("llm_initialized") if j["kind"]=="lyrics" else h.get("models_initialized")
             if ready:
                 actual=h.get("loaded_lm_model") if j["kind"]=="lyrics" else h.get("loaded_model")
