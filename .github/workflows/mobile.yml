@@ -60,6 +60,18 @@ jobs:
           app.set("{"+ns+"}allowBackup","false")
           t.write(path,encoding="utf-8",xml_declaration=True)
           PY
+      - name: Generate approved MUSE app icons
+        working-directory: ${{ runner.temp }}/muse
+        shell: bash
+        run: |
+          if [ ! -f "$GITHUB_WORKSPACE/MUSE-icon.png" ]; then
+            echo "::warning::MUSE-icon.png not uploaded; using temporary default icon."
+            exit 0
+          fi
+          cp "$GITHUB_WORKSPACE/MUSE-icon.png" MUSE-icon.png
+          flutter pub add --dev flutter_launcher_icons:0.14.4
+          printf '%s\n' 'flutter_launcher_icons:' '  android: true' '  ios: true' '  image_path: "MUSE-icon.png"' '  remove_alpha_ios: true' > flutter_launcher_icons.yaml
+          dart run flutter_launcher_icons
       - name: Analyze and test
         working-directory: ${{ runner.temp }}/muse
         run: |
