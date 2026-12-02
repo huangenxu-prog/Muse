@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:just_audio_background/just_audio_background.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -12,7 +13,12 @@ import 'ace_api.dart';
 
 const purple = Color(0xff7546cb);
 const pale = Color(0xfff7f4fc);
-void main() => runApp(const MuseApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await JustAudioBackground.init(androidNotificationChannelId:'com.museai.muse.playback',
+    androidNotificationChannelName:'MUSE 音乐播放',androidNotificationOngoing:true);
+  runApp(const MuseApp());
+}
 class MuseApp extends StatelessWidget {
   const MuseApp({super.key});
   @override Widget build(BuildContext context) => MaterialApp(
@@ -365,6 +371,7 @@ class _StudioState extends State<Studio> {
         }
         return AlertDialog(title:const Text('模型设置'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
           if(locked) const Text('有任务正在运行或排队，暂时不可切换。'),
+          if((data['notice']??'').toString().isNotEmpty) Text(data['notice'].toString(),style:const TextStyle(color:Colors.deepOrange)),
           select('音乐模型','music_model',music),const SizedBox(height:8),
           select('歌词模型','lyrics_model',lm),const SizedBox(height:8),
           select('推理设备','device',['auto','cpu','cuda']),const SizedBox(height:8),
@@ -388,9 +395,13 @@ class _StudioState extends State<Studio> {
   }
   Future<void> play(Map<String,dynamic> w) async {
     try {
-      if (playing == w['file'] && player.playing) { await player.pause(); return; }
+      if (playing == w['file'] && player.playing && player.processingState!=ProcessingState.completed) { await player.pause(); return; }
       if (playing != w['file']) {
-        await player.setFilePath((await localFile(w)).path);
+        final file=await localFile(w);
+        await player.setAudioSource(AudioSource.uri(Uri.file(file.path),tag:MediaItem(
+          id:w['file'].toString(),title:w['name'].toString(),artist:'MUSE')));
+        final actual=player.duration;
+        if(actual!=null && actual>Duration.zero){w['duration']=actual.inMilliseconds/1000;await persist();}
         if (mounted) setState(() => playing = w['file'] as String);
       } else if (player.processingState == ProcessingState.completed) {
         await player.seek(Duration.zero);

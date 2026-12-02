@@ -26,6 +26,7 @@ DATA.mkdir(exist_ok=True)
 AUDIO=DATA/"audio"
 AUDIO.mkdir(exist_ok=True)
 CONFIG=DATA/"config.json"
+GOOD=DATA/"last_good_config.json"
 STATE=DATA/"jobs.json"
 KEYFILE=DATA/"admin_key.txt"
 if not KEYFILE.exists():
@@ -41,6 +42,8 @@ def write(path,obj):
     tmp.write_text(json.dumps(obj,ensure_ascii=False),encoding="utf-8")
     tmp.replace(path)
 config={**DEFAULT,**read(CONFIG,{})}
+last_good=read(GOOD,None)
+config_notice=""
 jobs=read(STATE,{})
 queue=deque()
 cv=threading.Condition(threading.RLock())
@@ -166,7 +169,7 @@ def call_music(j):
     if not result:raise RuntimeError("未获得音频")
     return result
 def worker():
-    global active
+    global active,last_good,config_notice
     last_cfg=None
     while True:
         with cv:
@@ -176,10 +179,15 @@ def worker():
             if j["state"]!="queued":continue
             active=ident;j["state"]="running";save()
         outcome="failed";error="";result=[]
+        initialized=False
         try:
             if last_cfg!=j["config"]:terminate()
             health=ensure_engine(j);last_cfg=j["config"]
-            if j["kind"]=="lyrics" and not health.get("llm_initialized"):raise RuntimeError("歌词模型未初始化，请检查模型设置")
+            if j["config"]["lyrics_model"]!="off" and not health.get("llm_initialized"):
+                raise RuntimeError("歌词模型未初始化，请检查模型设置")
+            initialized=True
+            with cv:
+                last_good=dict(j["config"]);write(GOOD,last_good);config_notice=""
             result=call_lyrics(j) if j["kind"]=="lyrics" else call_music(j)
             outcome="succeeded"
         except InterruptedError:outcome="cancelled"
@@ -196,6 +204,16 @@ def worker():
                     for p in AUDIO.glob(ident+"_*"):p.unlink(missing_ok=True)
                 except Exception as e:
                     outcome="failed";error="无法确认推理进程终止: "+str(e)
+            if outcome=="failed" and not initialized and last_good and j["config"]!=last_good and config==j["config"]:
+                bad=dict(config)
+                config.clear();config.update(last_good);write(CONFIG,config)
+                config_notice="新模型初始化失败，已恢复上一次验证成功的配置"
+                error+="；"+config_notice
+                for queued_id in list(queue):
+                    other=jobs[queued_id]
+                    if other["config"]==bad:
+                        queue.remove(queued_id)
+                        other.update(state="failed",error="模型设置已回滚，请重新提交",result=[])
             j.update(state=outcome,error=error,result=result);active=None;save();cv.notify_all()
     terminate()
 
@@ -222,6 +240,12 @@ def submit(kind,payload):
 def health():
     # Gateway readiness is different from lazy-loaded model readiness.
     return envelope({"status":"ok","service":"MUSE","models_initialized":bool(engine_health.get("models_initialized") and child and child.poll() is None),"llm_initialized":bool(engine_health.get("llm_initialized") and child and child.poll() is None),"gateway":True,"llm_configured":config["lyrics_model"]!="off"})
+@app.get("/v1/muse/stats")
+def stats(authorization:str=Header(default="")):
+    auth(authorization,True)
+    with cv:
+        counts={k:sum(j["state"]==k for j in jobs.values()) for k in ("queued","running","cancelling","succeeded","failed","cancelled")}
+        return envelope({"jobs":counts,"active":active is not None,"notice":config_notice})
 @app.post("/release_task")
 def release(body:dict,authorization:str=Header(default="")):
     auth(authorization)
@@ -269,7 +293,7 @@ def audio(path:str,authorization:str=Header(default="")):
 def get_config(authorization:str=Header(default="")):
     auth(authorization,True)
     dirs=[p.name for p in (ROOT/"checkpoints").glob("*") if p.is_dir()]
-    with cv:return envelope({"config":dict(config),"music_models":[n for n in dirs if n.startswith("acestep-v15")],"lyrics_models":["off"]+[n for n in dirs if "5Hz-lm" in n],"busy":bool(active or queue),"queued":len(queue)})
+    with cv:return envelope({"config":dict(config),"music_models":[n for n in dirs if n.startswith("acestep-v15")],"lyrics_models":["off"]+[n for n in dirs if "5Hz-lm" in n],"busy":bool(active or queue),"queued":len(queue),"notice":config_notice,"last_good":last_good})
 @app.post("/v1/muse/config")
 def set_config(body:dict,authorization:str=Header(default="")):
     auth(authorization,True)

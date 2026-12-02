@@ -63,6 +63,7 @@ jobs:
           path=pathlib.Path("ios/Runner/Info.plist")
           p=plistlib.loads(path.read_bytes())
           p["CFBundleDisplayName"]="MUSE"
+          p["UIBackgroundModes"]=["audio"]
           p["NSLocalNetworkUsageDescription"]="MUSE connects to your ACE-Step server on your local network."
           p["NSAppTransportSecurity"]={"NSAllowsArbitraryLoads":True,"NSAllowsLocalNetworking":True}
           path.write_bytes(plistlib.dumps(p))
@@ -76,6 +77,15 @@ jobs:
           app.set("{"+ns+"}label","MUSE")
           app.set("{"+ns+"}usesCleartextTraffic","true")
           app.set("{"+ns+"}allowBackup","false")
+          for perm in ("WAKE_LOCK","FOREGROUND_SERVICE","FOREGROUND_SERVICE_MEDIA_PLAYBACK"):
+              root.insert(0, ET.Element("uses-permission",{"{"+ns+"}name":"android.permission."+perm}))
+          a=lambda n:"{"+ns+"}"+n
+          svc=ET.SubElement(app,"service",{a("name"):"com.ryanheise.audioservice.AudioService",a("foregroundServiceType"):"mediaPlayback",a("exported"):"true"})
+          ET.SubElement(ET.SubElement(svc,"intent-filter"),"action",{a("name"):"android.media.browse.MediaBrowserService"})
+          recv=ET.SubElement(app,"receiver",{a("name"):"com.ryanheise.audioservice.MediaButtonReceiver",a("exported"):"true"})
+          ET.SubElement(ET.SubElement(recv,"intent-filter"),"action",{a("name"):"android.intent.action.MEDIA_BUTTON"})
+          activity=next(pathlib.Path("android/app/src/main/kotlin").rglob("MainActivity.kt"))
+          activity.write_text(activity.read_text().replace("import io.flutter.embedding.android.FlutterActivity","import com.ryanheise.audioservice.AudioServiceActivity").replace(": FlutterActivity()",": AudioServiceActivity()"))
           t.write(path,encoding="utf-8",xml_declaration=True)
           PY
       - name: Generate approved MUSE app icons

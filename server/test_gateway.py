@@ -51,4 +51,24 @@ class QueueTest(unittest.TestCase):
                 self.assertEqual(c.get("/v1/audio",params={"path":"../config.json"}).status_code,404)
                 self.assertTrue(Path(g.STATE).exists())
 
+    def test_model_load_failure_rolls_back(self):
+        old=dict(g.DEFAULT)
+        new={**old,"music_model":"acestep-v15-test"}
+        g.config.clear();g.config.update(new)
+        g.last_good=old
+        try:
+            with patch.object(g,"ensure_engine",side_effect=RuntimeError("mock load failure")),patch.object(g,"terminate"):
+                with TestClient(g.app) as c:
+                    ident=c.post("/release_task",json={"prompt":"test"}).json()["data"]["task_id"]
+                    deadline=time.monotonic()+5
+                    while time.monotonic()<deadline:
+                        row=c.post("/query_result",json={"task_id_list":[ident]}).json()["data"][0]
+                        if row["state"]=="failed":break
+                        time.sleep(.02)
+                    self.assertEqual(row["state"],"failed")
+                    self.assertEqual(g.config,old)
+                    self.assertIn("恢复",g.config_notice)
+        finally:
+            g.config.clear();g.config.update(old)
+
 if __name__=="__main__":unittest.main()
