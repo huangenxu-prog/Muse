@@ -15,6 +15,27 @@ bool isPrivateHost(String host){
   return p.length==4&&p.every((x)=>x!=null&&x>=0&&x<=255)&&
     (p[0]==10||(p[0]==192&&p[1]==168)||(p[0]==172&&p[1]!>=16&&p[1]!<=31));
 }
+// Current Dart BoringSSL parses PEM, then PKCS12, not raw DER.
+String get museRootPem=>[
+  '-----BEGIN CERTIFICATE-----',
+  for(var i=0;i<_caDer.length;i+=64)
+    _caDer.substring(i,i+64<_caDer.length?i+64:_caDer.length),
+  '-----END CERTIFICATE-----','',
+].join('\n');
+
+SecurityContext museTrustContext(){
+  try{
+    return SecurityContext(withTrustedRoots:false)
+      ..setTrustedCertificatesBytes(utf8.encode(museRootPem));
+  } on TlsException {
+    // Older Apple Dart implementations documented a single DER certificate.
+    // Retry the identical public CA in DER only on iOS, never accept untrusted peers.
+    if(!Platform.isIOS)rethrow;
+    return SecurityContext(withTrustedRoots:false)
+      ..setTrustedCertificatesBytes(base64Decode(_caDer));
+  }
+}
+
 http.Client museClient(Uri origin,{String? lanHost,void Function(String)? onRoute}){
   if(!isMusePublic(origin)){
     final c=HttpClient()..connectionTimeout=const Duration(seconds:8);
@@ -22,7 +43,7 @@ http.Client museClient(Uri origin,{String? lanHost,void Function(String)? onRout
   }
   http.Client create({String? directHost}){
     // Only this HTTPS origin trusts the uploaded CA, never other hosts or the OS trust store.
-    final trust=SecurityContext(withTrustedRoots:false)..setTrustedCertificatesBytes(base64Decode(_caDer));
+    final trust=museTrustContext();
     final c=HttpClient(context:trust)..connectionTimeout=Duration(seconds:directHost==null?8:3)..findProxy=((_)=>'DIRECT');
     if(directHost!=null){
       c.connectionFactory=(uri,proxyHost,proxyPort){

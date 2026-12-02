@@ -7,6 +7,13 @@ import 'package:muse/ace_api.dart';
 import 'package:muse/muse_network.dart';
 
 void main() {
+  test('actual embedded MUSE CA parses into a private TLS context',(){
+    // Not a MockClient: exercise the runtime's real certificate parser on CI.
+    expect(museRootPem,startsWith('-----BEGIN CERTIFICATE-----\n'));
+    expect(museTrustContext,returnsNormally);
+    final client=HttpClient(context:museTrustContext());
+    client.close(force:true);
+  });
   test('pinned endpoint and private route are limited to exact configured origin',(){
     expect(isMusePublic(Uri.parse(musePublicAddress)),isTrue);
     expect(isMusePublic(Uri.parse('https://39.174.168.96:443')),isFalse);
