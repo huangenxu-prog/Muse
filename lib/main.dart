@@ -30,6 +30,7 @@ class Studio extends StatefulWidget {
   @override State<Studio> createState() => _StudioState();
 }
 class _StudioState extends State<Studio> {
+  final songName = TextEditingController();
   final prompt = TextEditingController(), lyrics = TextEditingController(),
     custom = TextEditingController(), address = TextEditingController(),
     token = TextEditingController();
@@ -124,7 +125,7 @@ class _StudioState extends State<Studio> {
       await storage.write(key: 'api_key', value: token.text.trim());
       final id = await a.submit(payload);
       final job = <String,dynamic>{'id':id,'server':address.text.trim(),
-        'description':description,'payload':payload};
+        'description':description,'name':songName.text.trim().isEmpty ? description.characters.take(20).toString() : songName.text.trim(),'payload':payload};
       if (!await p.setString('pending_task',jsonEncode(job))) {
         throw Exception('无法保存任务编号：$id');
       }
@@ -205,7 +206,7 @@ class _StudioState extends State<Studio> {
       if (!mounted) return;
       final metas = item['metas'];
       works.removeWhere((w)=>w['file']=='$stem.wav' || w['file']=='$stem.mp3');
-      works.insert(0,{'name':description.characters.take(20).toString(),'file':name,
+      works.insert(0,{'name':job['name'] ?? description.characters.take(20).toString(),'file':name,
         'lyrics':item['lyrics'] ?? payload['lyrics'],'style':payload['prompt'],
         'duration':metas is Map ? (metas['duration'] ?? payload['audio_duration']) : payload['audio_duration']});
       await persist();
@@ -315,6 +316,9 @@ class _StudioState extends State<Studio> {
       const SizedBox(height: 14),
       toggle('创作歌曲','纯音乐',!instrumental,busy ? null : (v)=>setState(()=>instrumental=!v)),
       const SizedBox(height:12),
+      title('歌曲名称'), const SizedBox(height:6),
+      field(songName,'输入歌曲名称（选填）',lines:1,limit:60),
+      const SizedBox(height:10),
       title('音乐描述'), const SizedBox(height:6),
       field(prompt,'描述你想创作的音乐，风格、情绪、场景、乐器…',lines:3,limit:500),
       if(!instrumental) ...[
@@ -405,5 +409,5 @@ class _StudioState extends State<Studio> {
                 const SizedBox(height:3),Text(entry.value.$2,style:TextStyle(fontSize:11,fontWeight:tab==entry.key?FontWeight.w600:FontWeight.w400,color:tab==entry.key?purple:const Color(0xffaa9cbd)))
               ])))))
         ]))))); 
-  @override void dispose(){ player.dispose(); prompt.dispose();lyrics.dispose();custom.dispose();address.dispose();token.dispose();super.dispose(); }
+  @override void dispose(){ player.dispose(); songName.dispose(); prompt.dispose();lyrics.dispose();custom.dispose();address.dispose();token.dispose();super.dispose(); }
 }
