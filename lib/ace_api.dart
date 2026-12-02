@@ -65,6 +65,8 @@ class AceApi {
   String taskState='';
   int ahead=0;
   Future<void> health() async { await _request('/health'); }
+  Future<Map<String,dynamic>> engineHealth() async=>Map<String,dynamic>.from(await _request('/health') as Map);
+  Future<Map<String,dynamic>> engineStats() async=>Map<String,dynamic>.from(await _request('/v1/muse/stats') as Map);
   Future<bool> supportsGateway() async { final data=await _request('/health'); return data is Map && data['gateway']==true && data['idempotent_submit']==true; }
   Future<String> submitLyrics(Map<String,dynamic> payload) async {
     final data=await _request('/v1/muse/lyrics_task',payload);

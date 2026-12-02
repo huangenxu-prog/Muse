@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'ace_api.dart';
+import 'engine_settings.dart';
 
 const purple = Color(0xff7546cb);
 const pale = Color(0xfff7f4fc);
@@ -521,44 +522,34 @@ class _StudioState extends State<Studio> {
     final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('清除本地任务记录？'),content:const Text('仅清除本地记录，不保证服务器任务停止。只有确认服务器不存在此任务时使用。'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('返回')),TextButton(onPressed:()=>Navigator.pop(c,true),child:const Text('清除'))]));
     if(yes==true&&mounted&&pending==job&&!busy){await clearPending();setState(()=>status='已清除本地任务记录');}
   }
+  bool openingEngine=false;
   Future<void> modelSettings() async {
-    if(busy||checking)return;
-    if(adminKey.text.trim().isEmpty){notify('请先填写电脑端管理员密钥');return;}
-    AceApi? a;
+    if(checking||openingEngine)return;
+    if(address.text.trim().isEmpty){notify('请先设置服务器地址');return;}
+    if(adminKey.text.trim().isEmpty){
+      final key=await showDialog<String>(context:context,builder:(ctx){
+        var value='';
+        return AlertDialog(title:const Text('管理员验证'),content:Column(mainAxisSize:MainAxisSize.min,children:[
+          const Text('密钥位于电脑端 muse_data/admin_key.txt。'),
+          const SizedBox(height:12),
+          TextField(obscureText:true,autocorrect:false,enableSuggestions:false,onChanged:(v)=>value=v,decoration:const InputDecoration(hintText:'管理员密钥'))
+        ]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('取消')),FilledButton(onPressed:()=>Navigator.pop(ctx,value.trim()),child:const Text('继续'))]);
+      });
+      if(!mounted||key==null||key.isEmpty)return;
+      adminKey.text=key;
+    }
+    if(!mounted)return;
+    setState(()=>openingEngine=true);
+    AceApi? api;
     try{
-      a=AceApi(address.text,key:adminKey.text.trim());
-      final data=await a.readConfig();
+      final client=AceApi(address.text,key:adminKey.text.trim());
+      api=client;
+      final data=await client.readConfig();
+      await storage.write(key:'admin_key',value:adminKey.text.trim());
       if(!mounted)return;
-      final cfg=Map<String,dynamic>.from(data['config'] as Map);
-      final music=List<String>.from(data['music_models'] as List);
-      final lm=List<String>.from(data['lyrics_models'] as List);
-      final locked=data['busy']==true;
-      final result=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(c,update){
-        Widget select(String label,String key,List<String> values){
-          final options=<String>{cfg[key].toString(),...values}.toList();
-          return DropdownButtonFormField<String>(value:cfg[key].toString(),isExpanded:true,decoration:InputDecoration(labelText:label),
-            items:options.map((v)=>DropdownMenuItem(value:v,child:Text(v,overflow:TextOverflow.ellipsis))).toList(),
-            onChanged:locked?null:(v)=>update(()=>cfg[key]=v));
-        }
-        return AlertDialog(title:const Text('模型设置'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-          if(locked) const Text('有任务正在运行或排队，暂时不可切换。'),
-          if((data['notice']??'').toString().isNotEmpty) Text(data['notice'].toString(),style:const TextStyle(color:Colors.deepOrange)),
-          select('音乐模型','music_model',music),const SizedBox(height:8),
-          select('歌词模型','lyrics_model',lm),const SizedBox(height:8),
-          select('推理设备','device',['auto','cpu','cuda']),const SizedBox(height:8),
-          select('计算精度','dtype',['auto','float32','float16','bfloat16']),const SizedBox(height:8),
-          select('音频格式','audio_format',['wav','mp3']),
-          SwitchListTile(title:const Text('CPU Offload'),value:cfg['offload']==true,onChanged:locked?null:(v)=>update(()=>cfg['offload']=v)),
-          SwitchListTile(title:const Text('DiT Offload'),value:cfg['dit_offload']==true,onChanged:locked?null:(v)=>update(()=>cfg['dit_offload']=v)),
-          Text('推理步数：${cfg['steps']}'),
-          Slider(value:(cfg['steps'] as num).toDouble().clamp(1,100).toDouble(),min:1,max:100,divisions:99,onChanged:locked?null:(v)=>update(()=>cfg['steps']=v.round())),
-          Text('最大排队：${cfg['queue_limit']}'),
-          Slider(value:(cfg['queue_limit'] as num).toDouble().clamp(1,100).toDouble(),min:1,max:100,divisions:99,onChanged:locked?null:(v)=>update(()=>cfg['queue_limit']=v.round())),
-          const Text('较大模型可能超出当前硬件能力；MP3 需要 FFmpeg。配置在下一任务加载。')
-        ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('关闭')),TextButton(onPressed:locked?null:()=>Navigator.pop(ctx,true),child:const Text('保存'))]);
-      }));
-      if(result==true){await a.saveConfig(cfg);await storage.write(key:'admin_key',value:adminKey.text.trim());notify('模型配置已保存，下次任务生效');}
-    }catch(e){notify('模型设置失败：$e');}finally{a?.close();}
+      await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>EngineSettingsPage(api:client,initial:data)));
+    }catch(e){notify('无法打开引擎管理：$e');}
+    finally{api?.close();if(mounted)setState(()=>openingEngine=false);}
   }
   Future<File> localFile(Map<String,dynamic> w) async {
     final dir = await getApplicationDocumentsDirectory();
@@ -796,19 +787,46 @@ class _StudioState extends State<Studio> {
       return panel(Slider(value:pos,max:total>0?total.toDouble():1,onChanged:total>0?(v)=>player.seek(Duration(milliseconds:v.toInt())):null));
     }),
   ]);
-  Widget settingsPage() => ListView(keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,padding:const EdgeInsets.all(20),children:[
+  Widget settingsPage()=>ListView(keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,padding:const EdgeInsets.all(20),children:[
     Text('我的',style:TextStyle(fontSize:27,fontWeight:FontWeight.bold,color:ink)),
-    const SizedBox(height:16),panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      title('服务器设置'),const SizedBox(height:12),
-      TextField(controller:address,onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,onSubmitted:(_)=>FocusManager.instance.primaryFocus?.unfocus(),enabled:!busy&&!checking&&pending==null&&activeMusic==0&&!submittingMusic,keyboardType:TextInputType.url,autocorrect:false,decoration:const InputDecoration(labelText:'服务器地址',hintText:'http://192.168.1.100:8001')),
-      const SizedBox(height:12),TextField(controller:token,onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,onSubmitted:(_)=>FocusManager.instance.primaryFocus?.unfocus(),enabled:!busy&&!checking&&pending==null&&activeMusic==0&&!submittingMusic,obscureText:true,decoration:const InputDecoration(labelText:'API Key（可选）')),
-      const SizedBox(height:12),FilledButton(onPressed:busy||checking||pending!=null||activeMusic>0||submittingMusic?null:check,child:Text(checking?'连接中…':'测试连接并保存')),
-      if(connection.isNotEmpty) Text(connection),
-      const SizedBox(height:12),title('模型管理（开发测试）'),const SizedBox(height:8),
-      TextField(controller:adminKey,obscureText:true,decoration:const InputDecoration(labelText:'管理员密钥（电脑 muse_data/admin_key.txt）')),
-      TextButton(onPressed:busy?null:modelSettings,child:const Text('模型与推理设置')),
-      const SizedBox(height:8),const Text('手机和电脑接入同一局域网。公网服务器必须使用 HTTPS。'),
-    ])),const SizedBox(height:16),panel(const Text('MUSE 0.1 · ACE-Step 1.5\n开发测试版 · 暂不收费')),
+    const SizedBox(height:22),
+    Text('服务器连接',style:TextStyle(fontSize:13,fontWeight:FontWeight.w600,color:muted)),
+    const SizedBox(height:8),
+    panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      TextField(controller:address,onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,
+        enabled:!busy&&!checking&&pending==null&&activeMusic==0&&!submittingMusic,keyboardType:TextInputType.url,autocorrect:false,
+        decoration:const InputDecoration(labelText:'服务器地址',hintText:'http://192.168.1.100:8001',prefixIcon:Icon(Icons.dns_outlined))),
+      const Divider(height:18),
+      TextField(controller:token,onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,
+        enabled:!busy&&!checking&&pending==null&&activeMusic==0&&!submittingMusic,obscureText:true,autocorrect:false,enableSuggestions:false,
+        decoration:const InputDecoration(labelText:'API Key（可选）',prefixIcon:Icon(Icons.key_outlined))),
+      const SizedBox(height:12),
+      SizedBox(width:double.infinity,child:FilledButton(onPressed:busy||checking||pending!=null||activeMusic>0||submittingMusic?null:check,child:Text(checking?'连接中…':'测试连接并保存'))),
+      if(connection.isNotEmpty)Padding(padding:const EdgeInsets.only(top:8),child:Text(connection,style:TextStyle(color:muted,fontSize:13))),
+    ])),
+    const SizedBox(height:20),
+    Text('开发管理',style:TextStyle(fontSize:13,fontWeight:FontWeight.w600,color:muted)),
+    const SizedBox(height:8),
+    panel(Column(children:[
+      ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.tune_rounded,color:purple),
+        title:const Text('引擎管理',style:TextStyle(fontWeight:FontWeight.w600)),
+        subtitle:const Text('音乐、歌词模型及运行参数'),
+        trailing:openingEngine?const SizedBox(width:20,height:20,child:CircularProgressIndicator(strokeWidth:2)):const Icon(Icons.chevron_right),
+        onTap:openingEngine?null:modelSettings),
+      const Divider(height:1),
+      ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.key_outlined,color:purple),title:const Text('管理员密钥'),
+        subtitle:Text(adminKey.text.trim().isEmpty?'未设置':'已设置 · 点击修改'),trailing:const Icon(Icons.chevron_right),onTap:()async{
+          var value=adminKey.text;
+          final result=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('管理员密钥'),
+            content:TextFormField(initialValue:value,obscureText:true,autocorrect:false,enableSuggestions:false,onChanged:(v)=>value=v,decoration:const InputDecoration(hintText:'输入电脑端管理员密钥')),
+            actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('取消')),FilledButton(onPressed:()=>Navigator.pop(ctx,value.trim()),child:const Text('保存'))]));
+          if(result!=null&&mounted){await storage.write(key:'admin_key',value:result);if(mounted)setState(()=>adminKey.text=result);}
+        }),
+    ])),
+    const SizedBox(height:20),
+    Text('手机和电脑接入同一局域网。公网连接必须使用 HTTPS。',style:TextStyle(color:subtle,fontSize:12,height:1.5)),
+    const SizedBox(height:20),
+    Center(child:Text('MUSE · 开发测试版',style:TextStyle(color:subtle,fontSize:12))),
   ]);
   @override Widget build(BuildContext context)=>Scaffold(
     appBar:AppBar(backgroundColor:pageBg,surfaceTintColor:Colors.transparent,toolbarHeight:54,title:Row(children:[Container(width:34,height:34,decoration:BoxDecoration(color:purple,borderRadius:BorderRadius.circular(10)),child:Icon(Icons.graphic_eq,color:Colors.white,size:22)),SizedBox(width:9),Text('MUSE',style:TextStyle(fontSize:23,fontWeight:FontWeight.w700,color:heading))]),
