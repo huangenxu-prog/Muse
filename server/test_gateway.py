@@ -47,7 +47,7 @@ class QueueTest(unittest.TestCase):
             j={"kind":kind,"config":dict(g.DEFAULT),"state":"running"}
             response={"models_initialized":kind=="music","llm_initialized":kind=="lyrics"}
             try:
-                with patch.object(g.subprocess,"Popen",return_value=FakeChild()) as popen,patch.object(g,"rpc",return_value=response):
+                with patch.object(g,"stop",False),patch.object(g.subprocess,"Popen",return_value=FakeChild()) as popen,patch.object(g,"rpc",return_value=response):
                     self.assertEqual(g.ensure_engine(j),response)
                     cmd=popen.call_args.args[0]
                     self.assertTrue(cmd[1].endswith("lyrics_worker.py" if kind=="lyrics" else "start_muse.py"))
