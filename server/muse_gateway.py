@@ -1,0 +1,278 @@
+"""Local MUSE queue supervisor. ACE-Step remains an isolated child process.
+Copy this directory into the ACE-Step root (or set MUSE_ACE_ROOT).
+Only use on a trusted LAN, not a public server.
+"""
+import json
+import os
+import secrets
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+import urllib.parse
+import urllib.error
+from pathlib import Path
+from collections import deque
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, HTTPException, Header
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+HERE=Path(__file__).resolve().parent
+ROOT=Path(os.environ.get("MUSE_ACE_ROOT", str(HERE))).resolve()
+DATA=ROOT/"muse_data"
+DATA.mkdir(exist_ok=True)
+AUDIO=DATA/"audio"
+AUDIO.mkdir(exist_ok=True)
+CONFIG=DATA/"config.json"
+STATE=DATA/"jobs.json"
+KEYFILE=DATA/"admin_key.txt"
+if not KEYFILE.exists():
+    KEYFILE.write_text(secrets.token_urlsafe(32),encoding="utf-8")
+ADMIN=KEYFILE.read_text(encoding="utf-8").strip()
+ACCESS=os.environ.get("ACESTEP_API_KEY","")
+DEFAULT={"music_model":"acestep-v15-turbo","lyrics_model":"acestep-5Hz-lm-0.6B","device":"cpu","dtype":"float32","offload":False,"dit_offload":False,"queue_limit":20,"audio_format":"wav","steps":8}
+def read(path,default):
+    try: return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError: return default
+def write(path,obj):
+    tmp=path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj,ensure_ascii=False),encoding="utf-8")
+    tmp.replace(path)
+config={**DEFAULT,**read(CONFIG,{})}
+jobs=read(STATE,{})
+queue=deque()
+cv=threading.Condition(threading.RLock())
+active=None
+child=None
+stop=False
+for j in jobs.values():
+    if j["state"] in ("queued","running","cancelling"):
+        j["state"]="failed"
+        j["error"]="服务曾重启，请重新提交创作"
+write(STATE,jobs)
+
+def auth(value,admin=False):
+    expected=ADMIN if admin else ACCESS
+    if expected and not secrets.compare_digest(value or "", "Bearer "+expected):
+        raise HTTPException(401,"Unauthorized")
+def envelope(data=None,code=200,error=None): return {"data":data,"code":code,"error":error}
+def save(): write(STATE,jobs)
+def check_cancel(j):
+    with cv:
+        if j["state"]=="cancelling" or stop: raise InterruptedError()
+def rpc(path,body=None,timeout=10):
+    req=urllib.request.Request("http://127.0.0.1:8002"+path,
+        data=None if body is None else json.dumps(body).encode("utf-8"),
+        headers={"Content-Type":"application/json",**({"Authorization":"Bearer "+ACCESS} if ACCESS else {})})
+    with urllib.request.urlopen(req,timeout=timeout) as resp: value=json.load(resp)
+    if isinstance(value,dict) and value.get("code",200)!=200: raise RuntimeError(str(value.get("error")))
+    return value.get("data",value) if isinstance(value,dict) else value
+def terminate():
+    global child
+    p=child
+    if p is None:return
+    if p.poll() is None:
+        p.terminate()
+        try:p.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait(timeout=10)
+    child=None
+def ensure_engine(j):
+    global child
+    if child is None or child.poll() is not None:
+        cfg=dict(j["config"])
+        env=dict(os.environ, MUSE_BIND="127.0.0.1",MUSE_PORT="8002",
+            ACESTEP_CONFIG_PATH=cfg["music_model"],ACESTEP_DEVICE=cfg["device"],
+            ACESTEP_DTYPE=cfg["dtype"],ACESTEP_INIT_LLM="true" if cfg["lyrics_model"]!="off" else "false",
+            ACESTEP_LM_MODEL_PATH=cfg["lyrics_model"] if cfg["lyrics_model"]!="off" else DEFAULT["lyrics_model"],
+            ACESTEP_LM_DEVICE=cfg["device"],ACESTEP_OFFLOAD_TO_CPU=str(cfg["offload"]).lower(),
+            ACESTEP_OFFLOAD_DIT_TO_CPU=str(cfg["dit_offload"]).lower(),ACESTEP_QUEUE_WORKERS="1",
+            ACESTEP_API_WORKERS="1")
+        log=open(DATA/"engine.log","ab",buffering=0)
+        try:child=subprocess.Popen([sys.executable,str(HERE/"start_muse.py")],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
+        finally:log.close()
+    deadline=time.monotonic()+600
+    while time.monotonic()<deadline:
+        check_cancel(j)
+        if child.poll() is not None:raise RuntimeError("音乐引擎启动失败，请查看 engine.log")
+        try:
+            h=rpc("/health",timeout=2)
+            if h.get("models_initialized"):return h
+        except (OSError,ValueError,RuntimeError):pass
+        time.sleep(1)
+    raise TimeoutError("模型加载超时")
+def call_lyrics(j):
+    # Blocking HTTP runs separately so the supervisor can terminate the engine on cancel.
+    result=[]
+    def call():
+        try:result.append((True,rpc("/v1/muse/lyrics",j["payload"],timeout=900)))
+        except Exception as e:result.append((False,e))
+    t=threading.Thread(target=call,daemon=True);t.start()
+    while t.is_alive():
+        check_cancel(j);t.join(.2)
+    check_cancel(j)
+    ok,value=result[0]
+    if not ok:raise value
+    return [{"lyrics":value["lyrics"]}]
+def call_music(j):
+    body=dict(j["payload"])
+    body["audio_format"]=j["config"]["audio_format"]
+    body["inference_steps"]=j["config"]["steps"]
+    ident=rpc("/release_task",body)["task_id"]
+    while True:
+        check_cancel(j)
+        data=rpc("/query_result",{"task_id_list":[ident]})
+        task=data[0]
+        if task["status"]==2:raise RuntimeError(str(task.get("result","生成失败")))
+        if task["status"]==1:break
+        time.sleep(1)
+    raw=task["result"]
+    rows=json.loads(raw) if isinstance(raw,str) else raw
+    result=[]
+    for index,row in enumerate(rows):
+        check_cancel(j)
+        src=urllib.parse.urlsplit(row.get("file",""))
+        if src.path!="/v1/audio" or (src.netloc and src.netloc!="127.0.0.1:8002"):raise RuntimeError("引擎音频地址无效")
+        name=j["id"]+"_"+str(index)+"."+j["config"]["audio_format"]
+        target=AUDIO/name
+        tmp=target.with_suffix(".part")
+        req=urllib.request.Request("http://127.0.0.1:8002"+src.path+"?"+src.query,
+          headers={"Authorization":"Bearer "+ACCESS} if ACCESS else {})
+        try:
+            with urllib.request.urlopen(req,timeout=30) as resp, tmp.open("wb") as f:
+                while True:
+                    check_cancel(j)
+                    block=resp.read(65536)
+                    if not block:break
+                    f.write(block)
+            if tmp.stat().st_size==0:raise RuntimeError("音频为空")
+            tmp.replace(target)
+        finally:
+            tmp.unlink(missing_ok=True)
+        result.append({"file":"/v1/audio?path="+name,"lyrics":body.get("lyrics",""),"metas":row.get("metas",{})})
+    if not result:raise RuntimeError("未获得音频")
+    return result
+def worker():
+    global active
+    last_cfg=None
+    while True:
+        with cv:
+            cv.wait_for(lambda:stop or queue)
+            if stop:break
+            ident=queue.popleft();j=jobs[ident]
+            if j["state"]!="queued":continue
+            active=ident;j["state"]="running";save()
+        outcome="failed";error="";result=[]
+        try:
+            if last_cfg!=j["config"]:terminate()
+            health=ensure_engine(j);last_cfg=j["config"]
+            if j["kind"]=="lyrics" and not health.get("llm_initialized"):raise RuntimeError("歌词模型未初始化，请检查模型设置")
+            result=call_lyrics(j) if j["kind"]=="lyrics" else call_music(j)
+            outcome="succeeded"
+        except InterruptedError:outcome="cancelled"
+        except Exception as e:
+            error=str(e)
+            # Do not reuse an engine that may still have an outstanding job.
+            try:terminate()
+            except Exception as cleanup:error+="; "+str(cleanup)
+        with cv:
+            if j["state"]=="cancelling" or outcome=="cancelled":
+                try:
+                    terminate()
+                    outcome="cancelled";error="";result=[]
+                    for p in AUDIO.glob(ident+"_*"):p.unlink(missing_ok=True)
+                except Exception as e:
+                    outcome="failed";error="无法确认推理进程终止: "+str(e)
+            j.update(state=outcome,error=error,result=result);active=None;save();cv.notify_all()
+    terminate()
+
+@asynccontextmanager
+async def lifespan(app):
+    global stop
+    stop=False
+    t=threading.Thread(target=worker,daemon=True);t.start()
+    yield
+    with cv:stop=True;cv.notify_all()
+    t.join(timeout=35)
+    if t.is_alive():terminate()
+app=FastAPI(lifespan=lifespan)
+class Ids(BaseModel):task_id_list:list[str]=Field(max_length=50)
+class JobID(BaseModel):task_id:str
+def submit(kind,payload):
+    with cv:
+        if len(queue)>=config["queue_limit"]:raise HTTPException(429,"队列已满")
+        ident=secrets.token_hex(24)
+        jobs[ident]={"id":ident,"kind":kind,"state":"queued","payload":payload,"config":dict(config),"created":time.time(),"result":[],"error":""}
+        queue.append(ident);save();cv.notify_all()
+        return envelope({"task_id":ident})
+@app.get("/health")
+def health():
+    # Gateway readiness is different from lazy-loaded model readiness.
+    return envelope({"status":"ok","service":"MUSE","models_initialized":bool(child and child.poll() is None),"gateway":True,"llm_configured":config["lyrics_model"]!="off"})
+@app.post("/release_task")
+def release(body:dict,authorization:str=Header(default="")):
+    auth(authorization)
+    # Accept only the MUSE text-generation fields, never arbitrary server file paths.
+    allowed={"prompt","lyrics","audio_duration","vocal_language","thinking","use_cot_lyrics","use_cot_caption","use_cot_metas","use_cot_language","batch_size","audio_format"}
+    p={k:v for k,v in body.items() if k in allowed}
+    if not isinstance(p.get("prompt"),str) or not p["prompt"].strip():raise HTTPException(422,"缺少音乐描述")
+    p["batch_size"]=1
+    return submit("music",p)
+@app.post("/v1/muse/lyrics_task")
+def lyrics_task(body:dict,authorization:str=Header(default="")):
+    auth(authorization)
+    if not isinstance(body.get("prompt"),str) or not body["prompt"].strip():raise HTTPException(422,"缺少音乐描述")
+    return submit("lyrics",{k:v for k,v in body.items() if k in {"prompt","style","duration","voice"}})
+@app.post("/query_result")
+def query(body:Ids,authorization:str=Header(default="")):
+    auth(authorization)
+    with cv:
+        rows=[]
+        for ident in body.task_id_list:
+            j=jobs.get(ident)
+            if j is None:raise HTTPException(404,"任务不存在")
+            state=j["state"]
+            status=1 if state=="succeeded" else 2 if state=="failed" else 3 if state=="cancelled" else 0
+            rows.append({"task_id":ident,"status":status,"state":state,"result":json.dumps(j["result"] if status==1 else j["error"],ensure_ascii=False),"ahead":list(queue).index(ident)+(1 if active else 0) if ident in queue else 0})
+        return envelope(rows)
+@app.post("/v1/muse/cancel")
+def cancel(body:JobID,authorization:str=Header(default="")):
+    auth(authorization)
+    with cv:
+        j=jobs.get(body.task_id)
+        if not j:raise HTTPException(404,"任务不存在")
+        if j["state"]=="queued":
+            queue.remove(body.task_id);j["state"]="cancelled"
+        elif j["state"]=="running":j["state"]="cancelling"
+        save();cv.notify_all();return envelope({"state":j["state"]})
+@app.get("/v1/audio")
+def audio(path:str,authorization:str=Header(default="")):
+    auth(authorization)
+    if Path(path).name!=path or "/" in path or "\\" in path:raise HTTPException(404)
+    f=AUDIO/path
+    if not f.is_file() or f.suffix not in (".wav",".mp3"):raise HTTPException(404)
+    return FileResponse(f,media_type="audio/wav" if f.suffix==".wav" else "audio/mpeg")
+@app.get("/v1/muse/config")
+def get_config(authorization:str=Header(default="")):
+    auth(authorization,True)
+    dirs=[p.name for p in (ROOT/"checkpoints").glob("*") if p.is_dir()]
+    with cv:return envelope({"config":dict(config),"music_models":[n for n in dirs if n.startswith("acestep-v15")],"lyrics_models":["off"]+[n for n in dirs if "5Hz-lm" in n],"busy":bool(active or queue),"queued":len(queue)})
+@app.post("/v1/muse/config")
+def set_config(body:dict,authorization:str=Header(default="")):
+    auth(authorization,True)
+    with cv:
+        if active or queue:raise HTTPException(409,"任务执行中，不允许切换")
+        cfg={**config,**{k:v for k,v in body.items() if k in DEFAULT}}
+        dirs=[p.name for p in (ROOT/"checkpoints").glob("*") if p.is_dir()]
+        if cfg["music_model"] not in dirs or (cfg["lyrics_model"]!="off" and cfg["lyrics_model"] not in dirs):raise HTTPException(422,"模型未安装")
+        if cfg["device"] not in ("auto","cpu","cuda") or cfg["dtype"] not in ("auto","float32","float16","bfloat16"):raise HTTPException(422,"设备或精度不支持")
+        if cfg["audio_format"] not in ("wav","mp3") or type(cfg["queue_limit"]) is not int or not 1<=cfg["queue_limit"]<=100 or type(cfg["steps"]) is not int or not 1<=cfg["steps"]<=100:raise HTTPException(422,"配置不合法")
+        if type(cfg["offload"]) is not bool or type(cfg["dit_offload"]) is not bool:raise HTTPException(422,"卸载配置不合法")
+        write(CONFIG,cfg);config.update(cfg)
+        return envelope({"config":dict(config),"message":"配置已保存，下次任务加载"})
+if __name__=="__main__":
+    import uvicorn
+    uvicorn.run(app,host="0.0.0.0",port=8001,workers=1)

@@ -6,7 +6,7 @@ import hmac
 import threading
 
 # Known-good CPU profile; no edits to ACE-Step's own source or .env.
-os.environ.update({
+for _key, _value in {
     "ACESTEP_CONFIG_PATH": "acestep-v15-turbo",
     "ACESTEP_DEVICE": "cpu",
     "ACESTEP_DTYPE": "float32",
@@ -24,8 +24,8 @@ os.environ.update({
     "ACESTEP_QUEUE_MAXSIZE": "20",
     "ACESTEP_API_WORKERS": "1",
     "ACESTEP_NO_INIT": "false",
-})
-os.environ.pop("ACESTEP_VAE_ON_CPU", None)
+}.items():
+    os.environ.setdefault(_key, _value)
 
 from fastapi import Header, HTTPException
 from pydantic import BaseModel, Field
@@ -66,4 +66,4 @@ def muse_lyrics(body: LyricsRequest, authorization: str = Header(default="")):
 
 if __name__ == "__main__":
     # Local LAN development only. Do not expose this unauthenticated service to the internet.
-    uvicorn.run(app, host="0.0.0.0", port=8001, workers=1)
+    uvicorn.run(app, host=os.environ.get("MUSE_BIND", "0.0.0.0"), port=int(os.environ.get("MUSE_PORT", "8001")), workers=1)
