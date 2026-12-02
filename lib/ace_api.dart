@@ -2,6 +2,12 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
+class AceTaskFailed implements Exception {
+  final String message;
+  const AceTaskFailed(this.message);
+  @override String toString() => message;
+}
+
 class AceApi {
   final Uri base;
   final String key;
@@ -78,7 +84,7 @@ class AceApi {
     final data = await _request('/query_result', {'task_id_list': [id]});
     if (data is! List || data.isEmpty) throw const FormatException('任务状态为空');
     final task = Map<String,dynamic>.from(data.first as Map);
-    if (task['status'] == 2) throw Exception('生成失败：${task['result'] ?? ''}');
+    if (task['status'] == 2) throw AceTaskFailed('${task['result'] ?? ''}');
     if (task['status'] != 1) return null;
     final raw = task['result'];
     final decoded = raw is String ? jsonDecode(raw) : raw;
