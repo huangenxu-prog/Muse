@@ -70,7 +70,7 @@ class AceApi {
       'thinking': autoLyrics && !instrumental,
       if (autoLyrics && !instrumental) 'sample_query': description,
       'batch_size': 1,
-      'audio_format': 'mp3',
+      'audio_format': 'wav',
     };
   }
   Future<String> submit(Map<String,dynamic> payload) async {
@@ -101,6 +101,20 @@ class AceApi {
         .timeout(const Duration(minutes: 5));
     if (res.statusCode != 200 || res.bodyBytes.isEmpty) throw Exception('音频下载失败');
     return res.bodyBytes;
+  }
+  // Inspect the downloaded container instead of trusting a URL suffix.
+  static String audioExtension(List<int> bytes) {
+    bool magic(int offset, String value) =>
+        bytes.length >= offset + value.length &&
+        value.codeUnits.asMap().entries.every((e) => bytes[offset + e.key] == e.value);
+    if ((magic(0, 'RIFF') || magic(0, 'RF64') || magic(0, 'RIFX')) && magic(8, 'WAVE')) {
+      return 'wav';
+    }
+    if (magic(0, 'ID3') || (bytes.length >= 4 && bytes[0] == 0xff &&
+        (bytes[1] & 0xe0) == 0xe0 && (bytes[1] & 0x06) == 0x02)) {
+      return 'mp3';
+    }
+    throw const FormatException('服务器返回的文件不是可识别的 WAV 或 MP3 音频');
   }
   void close() => client.close();
 }
