@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -9,25 +10,26 @@ class HoldToCancel extends StatefulWidget{
   @override State<HoldToCancel> createState()=>_HoldToCancelState();
 }
 class _HoldToCancelState extends State<HoldToCancel> with SingleTickerProviderStateMixin,WidgetsBindingObserver{
-  late final AnimationController progress=AnimationController(vsync:this,duration:const Duration(seconds:5));
+  late final AnimationController progress=AnimationController(vsync:this,duration:const Duration(seconds:5),animationBehavior:AnimationBehavior.preserve);
+  Timer? deadline;
   int? pointer;
   bool fired=false;
   Offset? start;
-  @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);progress.addStatusListener(_status);}
-  void _status(AnimationStatus state){
-    if(state!=AnimationStatus.completed||pointer==null||!widget.enabled||fired||!mounted)return;
+  @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);}
+  void _complete(){
+    if(pointer==null||!widget.enabled||fired||!mounted)return;
     final life=WidgetsBinding.instance.lifecycleState;
     if((life!=null&&life!=AppLifecycleState.resumed)||ModalRoute.of(context)?.isCurrent==false){_reset();return;}
-    fired=true;pointer=null;start=null;
+    fired=true;deadline=null;progress.stop();progress.value=1;
     HapticFeedback.mediumImpact();
     widget.onCancel();
   }
-  void _reset(){pointer=null;start=null;fired=false;progress.reset();}
+  void _reset(){deadline?.cancel();deadline=null;pointer=null;start=null;fired=false;progress.reset();}
   @override void didUpdateWidget(covariant HoldToCancel oldWidget){super.didUpdateWidget(oldWidget);if(!widget.enabled&&oldWidget.enabled)_reset();}
   @override void didChangeAppLifecycleState(AppLifecycleState state){if(state!=AppLifecycleState.resumed&&mounted)_reset();}
   @override Widget build(BuildContext context)=>Semantics(label:'${widget.label}，持续按住后取消',button:true,enabled:widget.enabled,child:Listener(
     behavior:HitTestBehavior.opaque,
-    onPointerDown:(event){if(!widget.enabled||pointer!=null||fired)return;pointer=event.pointer;start=event.localPosition;progress.forward(from:0);},
+    onPointerDown:(event){if(!widget.enabled||pointer!=null||fired)return;pointer=event.pointer;start=event.localPosition;progress.forward(from:0);deadline=Timer(const Duration(seconds:5),_complete);},
     onPointerUp:(event){if(event.pointer==pointer)_reset();},
     onPointerCancel:(event){if(event.pointer==pointer)_reset();},
     onPointerMove:(event){if(event.pointer!=pointer)return;final box=context.findRenderObject();if(start==null||(event.localPosition-start!).distance>22||(box is RenderBox&&!(Offset.zero&box.size).contains(event.localPosition)))_reset();},
@@ -41,5 +43,5 @@ class _HoldToCancelState extends State<HoldToCancel> with SingleTickerProviderSt
       ]));
     })
   ));
-  @override void dispose(){WidgetsBinding.instance.removeObserver(this);progress.removeStatusListener(_status);progress.dispose();super.dispose();}
+  @override void dispose(){WidgetsBinding.instance.removeObserver(this);deadline?.cancel();progress.dispose();super.dispose();}
 }
