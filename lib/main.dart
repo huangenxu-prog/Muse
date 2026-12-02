@@ -278,7 +278,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     await savePending(job);
     if(mounted)setState((){});
   }
-  static const lyricStyles=['自动','抒情','治愈','伤感','励志','古风','自定义'];
+  static const lyricStyles=['自动','抒情','治愈','伤感','励志','古风','浪漫','自定义'];
   Future<void> generateLyrics() async {
     FocusManager.instance.primaryFocus?.unfocus();
     if(taskActive||!ready)return;
@@ -810,7 +810,11 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     Text('AI 写歌词',style:TextStyle(fontSize:27,fontWeight:FontWeight.w700,color:heading)),const SizedBox(height:20),
     sectionLabel('创作主题'),field(lyricTopic,'想写一首关于什么的歌？',lines:3,limit:500),
     const SizedBox(height:12),sectionLabel('歌词风格'),
-    Wrap(spacing:8,runSpacing:8,children:lyricStyles.map((v)=>choice(v,lyricStyle==v,taskActive?null:()=>setState((){lyricStyle=v;scheduleDraft();}))).toList()),
+    LayoutBuilder(builder:(context,c){
+      final columns=c.maxWidth<270?2:4;
+      final width=(c.maxWidth-8*(columns-1))/columns;
+      return Wrap(spacing:8,runSpacing:8,children:lyricStyles.map((v)=>SizedBox(width:width,child:choice(v,lyricStyle==v,taskActive?null:()=>setState((){lyricStyle=v;scheduleDraft();})))).toList());
+    }),
     if(lyricStyle=='自定义')...[
       const SizedBox(height:8),field(lyricCustom,'输入歌词风格',lines:1)
     ],
