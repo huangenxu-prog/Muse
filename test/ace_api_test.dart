@@ -11,12 +11,27 @@ void main() {
   });
   test('instrumental and manual lyrics payload', () {
     final p = AceApi.payload(prompt:'piano', lyrics:'hello', instrumental:true,
-      autoLyrics:true, duration:30, voice:'自动', style:'古典');
+      duration:30, voice:'自动', style:'古典');
     expect(p['lyrics'], '[Instrumental]');
     expect(p['thinking'], false);
     expect(p['audio_duration'], 30);
     expect(p['audio_format'], 'wav');
     expect(p.containsKey('sample_query'), false);
+  });
+  test('lyrics creation is separate from music submission', () async {
+    final api = AceApi('http://192.168.1.10:8001',client:MockClient((r) async {
+      expect(r.url.path,'/v1/muse/lyrics');
+      expect(jsonDecode(r.body)['duration'],30);
+      return http.Response(jsonEncode({'code':200,'data':{'lyrics':'[Verse]\\n咖啡香'}}),200);
+    }));
+    addTearDown(api.close);
+    final lyrics=await api.createLyrics(prompt:'咖啡店',style:'流行',duration:30,voice:'自动');
+    expect(lyrics,contains('咖啡香'));
+    final p=AceApi.payload(prompt:'咖啡店',lyrics:lyrics+'改',instrumental:false,duration:30,voice:'自动',style:'流行');
+    expect(p['lyrics'],lyrics+'改');
+    expect(p['thinking'],false);
+    expect(p['use_cot_lyrics'],false);
+    expect(p.containsKey('sample_query'),false);
   });
   test('submit, poll, download with bearer auth', () async {
     var count = 0;
