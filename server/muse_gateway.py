@@ -26,6 +26,8 @@ DATA=ROOT/"muse_data"
 DATA.mkdir(exist_ok=True)
 AUDIO=DATA/"audio"
 AUDIO.mkdir(exist_ok=True)
+GGUF=DATA/"lyrics_models"
+LLAMA=DATA/"llama_cpp"
 CONFIG=DATA/"config.json"
 GOOD=DATA/"last_good_config.json"
 STATE=DATA/"jobs.json"
@@ -90,6 +92,18 @@ def terminate():
             p.kill()
             p.wait(timeout=10)
     child=None
+def gguf_model(cfg):
+    name=cfg["lyrics_model"]
+    if not isinstance(name,str) or not name.startswith("gguf:"):return None
+    file=name[5:]
+    if Path(file).name!=file or "/" in file or "\\" in file or not file.endswith(".gguf"):raise ValueError("歌词模型名称不合法")
+    model=GGUF/file
+    if not model.is_file():raise RuntimeError("GGUF 歌词模型未安装")
+    return model
+def llama_executable():
+    files=list(LLAMA.rglob("llama-server.exe" if os.name=="nt" else "llama-server"))
+    if not files:raise RuntimeError("llama.cpp 未安装，请运行安装脚本")
+    return files[0]
 def ensure_engine(j):
     global child,engine_health
     if child is None or child.poll() is not None:
@@ -101,8 +115,17 @@ def ensure_engine(j):
             ACESTEP_LM_DEVICE=cfg["device"],ACESTEP_OFFLOAD_TO_CPU=str(cfg["offload"]).lower(),
             ACESTEP_OFFLOAD_DIT_TO_CPU=str(cfg["dit_offload"]).lower(),ACESTEP_QUEUE_WORKERS="1",
             ACESTEP_API_WORKERS="1")
+        model=gguf_model(cfg) if j["kind"]=="lyrics" else None
+        if model:
+            exe=llama_executable()
+            command=[str(exe),"-m",str(model),"--host","127.0.0.1","--port","8002","-ngl","0","-t",str(min(4,os.cpu_count() or 1)),"-c","2048","-np","1"]
+            if ACCESS:command+=["--api-key",ACCESS]
+            cwd=exe.parent
+        else:
+            command=[sys.executable,str(HERE/("lyrics_worker.py" if j["kind"]=="lyrics" else "start_muse.py"))]
+            cwd=ROOT
         log=open(DATA/"engine.log","ab",buffering=0)
-        try:child=subprocess.Popen([sys.executable,str(HERE/("lyrics_worker.py" if j["kind"]=="lyrics" else "start_muse.py"))],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
+        try:child=subprocess.Popen(command,cwd=cwd,env=env,stdout=log,stderr=subprocess.STDOUT)
         finally:log.close()
     deadline=time.monotonic()+600
     while time.monotonic()<deadline:
@@ -110,6 +133,11 @@ def ensure_engine(j):
         if child.poll() is not None:raise RuntimeError("音乐引擎启动失败，请查看 engine.log")
         try:
             h=rpc("/health",timeout=2)
+            if j["kind"]=="lyrics" and j["config"]["lyrics_model"].startswith("gguf:"):
+                if h.get("status")=="ok":
+                    engine_health={"models_initialized":False,"llm_initialized":True,"loaded_lm_model":j["config"]["lyrics_model"]}
+                    return engine_health
+                time.sleep(1);continue
             if "models_initialized" not in h and "llm_initialized" not in h:
                 raise ValueError("ACE-Step 健康接口版本不兼容，无法确认模型是否加载")
             ready=h.get("llm_initialized") if j["kind"]=="lyrics" else h.get("models_initialized")
@@ -127,7 +155,17 @@ def call_lyrics(j):
     # Blocking HTTP runs separately so the supervisor can terminate the engine on cancel.
     result=[]
     def call():
-        try:result.append((True,rpc("/v1/muse/lyrics",j["payload"],timeout=900)))
+        try:
+            if j["config"]["lyrics_model"].startswith("gguf:"):
+                p=j["payload"]
+                seconds=int(p.get("duration",30))
+                lines=max(4,min(48,round(seconds/4)))
+                body={"messages":[{"role":"system","content":"你是中文歌曲作词人。只输出原创中文歌词，使用 [Verse] 和 [Chorus] 等段落标签，不解释，不输出歌名或音乐描述。严格控制行数。"},{"role":"user","content":f"主题：{p.get('prompt','')}。风格：{p.get('style','')}。时长：{seconds}秒。人声：{p.get('voice','自动')}。写约{lines}行歌词，每行简短自然。"}],"max_tokens":min(768,max(96,lines*15)),"temperature":0.8,"stream":False}
+                response=rpc("/v1/chat/completions",body,timeout=180)
+                value=response["choices"][0]["message"]["content"].strip()
+                if not value:raise RuntimeError("文本模型没有返回歌词")
+                result.append((True,{"lyrics":value}))
+            else:result.append((True,rpc("/v1/muse/lyrics",j["payload"],timeout=900)))
         except Exception as e:result.append((False,e))
     t=threading.Thread(target=call,daemon=True);t.start()
     while t.is_alive():
@@ -326,7 +364,7 @@ def audio(path:str,authorization:str=Header(default="")):
 def get_config(authorization:str=Header(default="")):
     auth(authorization,True)
     dirs=[p.name for p in (ROOT/"checkpoints").glob("*") if p.is_dir()]
-    with cv:return envelope({"config":dict(config),"music_models":[n for n in dirs if n.startswith("acestep-v15")],"lyrics_models":["off"]+[n for n in dirs if "5Hz-lm" in n],"busy":bool(active or queue),"queued":len(queue),"notice":config_notice,"last_good":last_good})
+    with cv:return envelope({"config":dict(config),"music_models":[n for n in dirs if n.startswith("acestep-v15")],"lyrics_models":["off"]+[n for n in dirs if "5Hz-lm" in n]+["gguf:"+p.name for p in sorted(GGUF.glob("*.gguf"))],"busy":bool(active or queue),"queued":len(queue),"notice":config_notice,"last_good":last_good})
 @app.post("/v1/muse/config")
 def set_config(body:dict,authorization:str=Header(default="")):
     auth(authorization,True)
@@ -334,7 +372,12 @@ def set_config(body:dict,authorization:str=Header(default="")):
         if active or queue:raise HTTPException(409,"任务执行中，不允许切换")
         cfg={**config,**{k:v for k,v in body.items() if k in DEFAULT}}
         dirs=[p.name for p in (ROOT/"checkpoints").glob("*") if p.is_dir()]
-        if cfg["music_model"] not in dirs or (cfg["lyrics_model"]!="off" and cfg["lyrics_model"] not in dirs):raise HTTPException(422,"模型未安装")
+        if cfg["music_model"] not in dirs:raise HTTPException(422,"音乐模型未安装")
+        if cfg["lyrics_model"]!="off" and cfg["lyrics_model"] not in dirs:
+            try:
+                if not gguf_model(cfg):raise ValueError("歌词模型未安装")
+                llama_executable()
+            except (ValueError,RuntimeError) as exc:raise HTTPException(422,str(exc))
         if cfg["device"] not in ("auto","cpu","cuda") or cfg["dtype"] not in ("auto","float32","float16","bfloat16"):raise HTTPException(422,"设备或精度不支持")
         if cfg["audio_format"] not in ("wav","mp3") or type(cfg["queue_limit"]) is not int or not 1<=cfg["queue_limit"]<=100 or type(cfg["steps"]) is not int or not 1<=cfg["steps"]<=100:raise HTTPException(422,"配置不合法")
         if type(cfg["offload"]) is not bool or type(cfg["dit_offload"]) is not bool:raise HTTPException(422,"卸载配置不合法")

@@ -53,6 +53,12 @@ class QueueTest(unittest.TestCase):
                     self.assertTrue(cmd[1].endswith("lyrics_worker.py" if kind=="lyrics" else "start_muse.py"))
                     self.assertEqual(popen.call_args.kwargs["env"]["ACESTEP_INIT_LLM"],"false")
             finally:g.child=None;g.engine_health={}
+    def test_gguf_lyrics_only_completion(self):
+        j={"kind":"lyrics","config":{**g.DEFAULT,"lyrics_model":"gguf:test.gguf"},"state":"running","payload":{"prompt":"开心","duration":30}}
+        with patch.object(g,"stop",False),patch.object(g,"rpc",return_value={"choices":[{"message":{"content":"[Verse]\\n今天很开心"}}]}) as rpc:
+            self.assertIn("今天很开心",g.call_lyrics(j)[0]["lyrics"])
+            self.assertEqual(rpc.call_args.args[0],"/v1/chat/completions")
+            self.assertLessEqual(rpc.call_args.args[1]["max_tokens"],120)
     def test_gateway_capability(self):
         self.assertTrue(g.health()['data']['idempotent_submit'])
 

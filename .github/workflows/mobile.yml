@@ -26,6 +26,7 @@ jobs:
             server/*.py
             server/*.pyw
             server/*.bat
+            server/*.ps1
             server/*.md
   windows-server-test:
     runs-on: windows-latest
