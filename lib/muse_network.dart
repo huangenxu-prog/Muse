@@ -36,6 +36,31 @@ SecurityContext museTrustContext(){
   }
 }
 
+// A custom HttpClient connectionFactory owns TLS as well as TCP.
+// Never hand an unencrypted socket to an HTTPS request.
+Future<ConnectionTask<Socket>> secureRouteConnection(String host,int port,String identity,SecurityContext trust) async {
+  final tcp=await Socket.startConnect(host,port);
+  Socket? raw;
+  SecureSocket? tls;
+  bool cancelled=false;
+  void cancel(){
+    cancelled=true;
+    tcp.cancel();
+    tls?.destroy();
+    raw?.destroy();
+  }
+  final socket=tcp.socket.then<Socket>((connected) async{
+    raw=connected;
+    if(cancelled){connected.destroy();throw const SocketException('Connection cancelled');}
+    try {
+      tls=await SecureSocket.secure(connected,host:identity,context:trust,supportedProtocols:['http/1.1']);
+      if(cancelled){tls!.destroy();throw const SocketException('Connection cancelled');}
+      return tls!;
+    }catch(_){connected.destroy();rethrow;}
+  });
+  return ConnectionTask.fromSocket<Socket>(socket,cancel);
+}
+
 http.Client museClient(Uri origin,{String? lanHost,void Function(String)? onRoute}){
   if(!isMusePublic(origin)){
     final c=HttpClient()..connectionTimeout=const Duration(seconds:8);
@@ -48,7 +73,7 @@ http.Client museClient(Uri origin,{String? lanHost,void Function(String)? onRout
     if(directHost!=null){
       c.connectionFactory=(uri,proxyHost,proxyPort){
         if(uri.origin!=origin.origin||proxyHost!=null)throw const FormatException('不允许跨服务器连接');
-        return Socket.startConnect(directHost,origin.port);
+        return secureRouteConnection(directHost,origin.port,origin.host,trust);
       };
     }
     return IOClient(c);
