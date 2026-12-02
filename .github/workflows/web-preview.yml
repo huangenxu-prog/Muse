@@ -1,0 +1,30 @@
+name: MUSE mobile web preview
+on:
+  push:
+    branches: ['web/mobile-preview']
+    paths: ['web_preview/**', '.github/workflows/web-preview.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install fastapi httpx uvicorn
+      - run: python -m py_compile web_preview/server.py web_preview/test_server.py
+      - run: python -m unittest web_preview.test_server
+      - run: node --check web_preview/app.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MUSE-Web-Preview
+          path: |
+            web_preview/index.html
+            web_preview/app.css
+            web_preview/app.js
+            web_preview/server.py
+            web_preview/Start-Web.ps1
+            web_preview/README.md

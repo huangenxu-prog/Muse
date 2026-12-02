@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#f7f4fc"><title>MUSE</title><link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script></head>
+<body><div id="app">
+<header><span class="logo">▥</span><strong>MUSE</strong></header>
+<main id="create" class="page">
+<div class="banner"><div class="record"></div><div class="bannertext"><small>MUSE STUDIO</small><h2>让灵感成为音乐</h2><p>属于你的 AI 音乐工作室</p></div></div>
+<label class="section" for="prompt">音乐描述</label><textarea id="prompt" rows="3" maxlength="500" placeholder="描述想创作的音乐、情绪、场景、乐器…"></textarea><div class="counter" id="promptCount"></div>
+<div class="section">音乐风格 <small>可多选</small></div><div id="styles" class="chips"></div><input id="custom" hidden placeholder="输入音乐风格" maxlength="100">
+<div class="section">歌词<label class="switchlabel">纯音乐 <input type="checkbox" id="instrumental" class="switch"></label></div>
+<div id="lyricsArea"><textarea id="lyrics" rows="5" placeholder="输入或粘贴歌词…" maxlength="20000"></textarea><div class="actions"><button id="undo" hidden>撤销替换</button><button id="edit">全屏编辑</button><button id="clearLyrics">清空</button></div></div>
+<div class="pair"><label class="panel">歌曲时长<select id="duration"></select></label><label class="panel" id="voiceArea">演唱人声<select id="voice"><option>自动</option><option>男声</option><option>女声</option><option>男女合唱</option></select></label></div>
+<div class="pair names"><label>歌名<input id="songName" maxlength="60" placeholder="歌曲名称"></label><label>作者<input id="author" maxlength="60" placeholder="你的名字"></label></div>
+<div class="actions"><button id="reset">重置草稿</button></div>
+</main>
+<main id="works" class="page" hidden><div class="titleline"><h1>我的作品</h1><small id="count">0 首</small></div><input id="search" type="search" placeholder="搜索歌曲名称"><div id="workList"></div></main>
+<main id="lyricPage" class="page" hidden><h1>AI 写歌词</h1><label class="section" for="topic">创作主题</label><textarea id="topic" rows="3" maxlength="500" placeholder="想写一首关于什么的歌？"></textarea><div class="section">歌词风格</div><div class="chips" id="lyricStyles"></div><input id="lyricCustom" hidden maxlength="100" placeholder="输入歌词风格"><label class="panel length">歌词长度<select id="lyricDuration"></select></label><button class="primary" id="generateLyrics">✧　生成歌词</button><div class="section">歌词正文<button id="copyLyrics">复制</button></div><textarea id="lyricOutput" rows="9" maxlength="20000" placeholder="生成的歌词将在这里显示，也可直接编辑。"></textarea><button class="outline" id="useLyrics">使用歌词创作音乐</button></main>
+<div id="createFooter"><button class="primary" id="generate">✧　开始创作</button></div>
+<div id="mini" hidden><button id="miniTitle"></button><button id="miniPlay" aria-label="播放暂停">▶</button></div>
+<nav><button data-tab="create" class="selected"><span>✧</span>创作</button><button data-tab="works"><span>♫</span>作品</button><button data-tab="lyricPage"><span>▤</span>AI 写歌词</button></nav></div>
+<div id="task" class="overlay" hidden><section class="sheet"><div class="handle"></div><div class="pulse" id="pulse"><div class="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><h2 id="taskTitle">正在创作</h2><div id="elapsed">00:00</div><small id="elapsedLabel">已用时间</small><p id="taskMessage" role="status"></p><button class="primary" id="taskMain">后台创作</button><button class="hold" id="hold"><span id="holdRing">◯</span><span id="holdText">长按 5 秒取消创作</span></button><button id="retry" class="outline" hidden>继续获取原任务</button></section></div>
+<div id="player" class="full" hidden><div class="playerhead"><button id="backPlayer">‹</button><b>正在播放</b></div><h1 id="playerTitle"></h1><small id="playerAuthor"></small><div id="playerLyrics"></div><input type="range" id="seek" min="0" max="1" value="0"><div class="times"><span id="position">00:00</span><span id="total">00:00</span></div><div class="controls"><button id="prev">⏮</button><button id="play">▶</button><button id="next">⏭</button></div><select id="mode"><option>顺序播放</option><option>列表循环</option><option>随机播放</option><option>单曲循环</option></select></div>
+<div id="editor" class="full" hidden><div class="playerhead"><button id="closeEditor">‹</button><b>编辑歌词</b><button id="saveEditor">完成</button></div><textarea id="fullLyrics" maxlength="20000"></textarea></div>
+<div id="menu" class="overlay" hidden><section class="sheet menu"><h2 id="menuTitle"></h2><div id="menuItems"></div><button class="outline" id="closeMenu">返回</button></section></div>
+<div id="notice" role="status" hidden></div>
+<div id="gate" class="overlay" hidden><section class="sheet"><h2>MUSE</h2><p id="gateText">正在连接音乐工作室…</p><button class="outline" id="gateRetry">重新连接</button></section></div>
+<audio id="audio" preload="metadata"></audio></body></html>
