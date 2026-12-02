@@ -172,40 +172,84 @@ class _StudioState extends State<Studio> {
     } catch(e) { notify('操作失败：$e'); }
   }
   Widget panel(Widget child) => Card(margin: EdgeInsets.zero, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-    child: Padding(padding: const EdgeInsets.all(16),child: child));
-  Widget title(String s) => Text(s,style: const TextStyle(fontSize: 16,fontWeight: FontWeight.w600,color: Color(0xff40236f)));
-  Widget createPage() => ListView(padding: const EdgeInsets.fromLTRB(20,8,20,24),children: [
-    const Text('让灵感成为音乐', style: TextStyle(fontSize: 27,fontWeight: FontWeight.bold,color: Color(0xff302044))),
-    const Text('属于你的 AI 音乐工作室',style: TextStyle(color: Color(0xff8063a8))),
-    const SizedBox(height: 20),
-    SegmentedButton<bool>(segments: const [ButtonSegment(value:false,label:Text('创作歌曲')),ButtonSegment(value:true,label:Text('纯音乐'))],
-      selected:{instrumental},onSelectionChanged: busy ? null : (s)=>setState(()=>instrumental=s.first)),
-    const SizedBox(height:16), title('音乐描述'), const SizedBox(height:8),
-    TextField(controller:prompt,maxLines:4,maxLength:500,decoration:const InputDecoration(hintText:'描述你想创作的音乐，风格、情绪、场景、乐器…')),
-    if(!instrumental) ...[
-      title('歌词'), const SizedBox(height:8),
-      SegmentedButton<bool>(segments:const [ButtonSegment(value:true,label:Text('AI 创作')),ButtonSegment(value:false,label:Text('自定义歌词'))],
-        selected:{autoLyrics},onSelectionChanged:busy ? null : (s)=>setState(()=>autoLyrics=s.first)),
-      const SizedBox(height:8),
-      if(autoLyrics) panel(const Text('根据音乐描述自动创作歌词')) else TextField(controller:lyrics,maxLines:5,decoration:const InputDecoration(hintText:'输入你的歌词')),
-      const SizedBox(height:16),
-    ],
-    title('音乐风格'), const SizedBox(height:8),
-    Wrap(spacing:8,runSpacing:8,children:['流行','民谣','古风','摇滚','电子','爵士','古典','自定义'].map((s)=>ChoiceChip(
-      label:Text(s),selected:style==s,onSelected:busy ? null : (_)=>setState(()=>style=s))).toList()),
-    if(style=='自定义') TextField(controller:custom,decoration:const InputDecoration(hintText:'音乐风格')),
-    const SizedBox(height:16),
-    Row(children:[
-      Expanded(child:panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[title('歌曲时长'),
-        DropdownButton<int>(isExpanded:true,value:duration,items:[30,60,120,180,300].map((v)=>DropdownMenuItem(value:v,child:Text(v==30?'30 秒':'${v~/60} 分钟'))).toList(),onChanged:busy?null:(v)=>setState(()=>duration=v!))]))),
-      if(!instrumental) ...[const SizedBox(width:12),Expanded(child:panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[title('演唱人声'),
-        DropdownButton<String>(isExpanded:true,value:voice,items:['自动','男声','女声','男女合唱'].map((v)=>DropdownMenuItem(value:v,child:Text(v))).toList(),onChanged:busy?null:(v)=>setState(()=>voice=v!))])))],
-    ]),
-    const SizedBox(height:20),
-    FilledButton.icon(style:FilledButton.styleFrom(backgroundColor:purple,minimumSize:const Size.fromHeight(54)),onPressed:busy?null:generate,
-      icon:const Icon(Icons.auto_awesome),label:Text(busy?'正在创作…':'生成音乐')),
-    if(busy) const Padding(padding:EdgeInsets.only(top:12),child:LinearProgressIndicator()),
-    if(status.isNotEmpty) Padding(padding:const EdgeInsets.only(top:12),child:Text(status,textAlign:TextAlign.center)),
+    child: Padding(padding: const EdgeInsets.all(12),child: child));
+  Widget title(String s) => Text(s,style: const TextStyle(fontSize: 15,fontWeight: FontWeight.w600,color: Color(0xff40236f)));
+  Widget choice(String label, bool active, VoidCallback? tap, {bool large = false}) =>
+    Semantics(button: true, selected: active, child: Material(
+      color: active ? purple : const Color(0xffede5f7),
+      borderRadius: BorderRadius.circular(large ? 14 : 24),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(large ? 14 : 24),
+        onTap: tap,
+        child: Padding(padding: EdgeInsets.symmetric(horizontal: large ? 12 : 14, vertical: large ? 12 : 8),
+          child: Center(child: Text(label, style: TextStyle(fontSize: 14, fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+            color: active ? Colors.white : const Color(0xff8063a8))))),
+      ),
+    ));
+  Widget toggle(String first, String second, bool firstActive, ValueChanged<bool>? changed) =>
+    Row(children: [
+      Expanded(child: choice(first, firstActive, changed == null ? null : () => changed(true), large: true)),
+      const SizedBox(width: 8),
+      Expanded(child: choice(second, !firstActive, changed == null ? null : () => changed(false), large: true)),
+    ]);
+  Widget field(TextEditingController controller, String hint, {int lines = 3, int? limit}) =>
+    TextField(controller: controller, minLines: lines, maxLines: lines, maxLength: limit,
+      enabled: !busy, style: const TextStyle(fontSize: 14, height: 1.45, color: Color(0xff302044)),
+      decoration: InputDecoration(hintText: hint, hintStyle: const TextStyle(color: Color(0xffa89ab9),fontSize: 14),
+        contentPadding: const EdgeInsets.all(14), counterStyle: const TextStyle(color: Color(0xff9686aa),fontSize: 11)));
+  Widget createPage() => Column(children: [
+    Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(20,8,20,8),children: [
+      const Text('让灵感成为音乐', style: TextStyle(fontSize: 25,fontWeight: FontWeight.w700,color: Color(0xff302044))),
+      const SizedBox(height: 3),
+      const Text('属于你的 AI 音乐工作室',style: TextStyle(fontSize: 13,color: Color(0xff8063a8))),
+      const SizedBox(height: 14),
+      toggle('创作歌曲','纯音乐',!instrumental,busy ? null : (v)=>setState(()=>instrumental=!v)),
+      const SizedBox(height:12),
+      title('音乐描述'), const SizedBox(height:6),
+      field(prompt,'描述你想创作的音乐，风格、情绪、场景、乐器…',lines:3,limit:500),
+      if(!instrumental) ...[
+        const SizedBox(height: 6), title('歌词'), const SizedBox(height:6),
+        toggle('AI 创作','自定义歌词',autoLyrics,busy ? null : (v)=>setState(()=>autoLyrics=v)),
+        const SizedBox(height:8),
+        if(autoLyrics) panel(const Row(children:[Icon(Icons.auto_awesome,color:purple,size:17),SizedBox(width:8),
+          Expanded(child:Text('根据音乐描述自动创作歌词',style:TextStyle(fontSize:13,color:Color(0xff9686aa))))]))
+        else field(lyrics,'输入你的歌词',lines:5),
+        const SizedBox(height:12),
+      ],
+      title('音乐风格'), const SizedBox(height:6),
+      LayoutBuilder(builder:(context, constraints) => Wrap(spacing:8,runSpacing:8,
+        children:['流行','民谣','古风','摇滚','电子','爵士','古典','自定义'].map((v)=>SizedBox(
+          width:(constraints.maxWidth-24)/4,
+          child:choice(v,style==v,busy?null:()=>setState(()=>style=v)))).toList())),
+      if(style=='自定义') ...[const SizedBox(height:8),field(custom,'输入音乐风格',lines:1)],
+      const SizedBox(height:12),
+      Row(children:[
+        Expanded(child:panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          const Text('歌曲时长',style:TextStyle(fontSize:12,color:Color(0xff9686aa))),
+          DropdownButtonHideUnderline(child:DropdownButton<int>(isExpanded:true,isDense:true,value:duration,
+            items:[30,60,120,180,300].map((v)=>DropdownMenuItem(value:v,child:Text(v==30?'30 秒':'${v~/60} 分钟',style:const TextStyle(fontSize:14,fontWeight:FontWeight.w600)))).toList(),
+            onChanged:busy?null:(v)=>setState(()=>duration=v!)))
+        ]))),
+        if(!instrumental) ...[const SizedBox(width:10),Expanded(child:panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          const Text('演唱人声',style:TextStyle(fontSize:12,color:Color(0xff9686aa))),
+          DropdownButtonHideUnderline(child:DropdownButton<String>(isExpanded:true,isDense:true,value:voice,
+            items:['自动','男声','女声','男女合唱'].map((v)=>DropdownMenuItem(value:v,child:Text(v,style:const TextStyle(fontSize:14,fontWeight:FontWeight.w600)))).toList(),
+            onChanged:busy?null:(v)=>setState(()=>voice=v!)))
+        ])))],
+      ]),
+    ])),
+    Padding(padding:const EdgeInsets.fromLTRB(20,6,20,10),child:Column(mainAxisSize:MainAxisSize.min,children:[
+      DecoratedBox(decoration:BoxDecoration(borderRadius:BorderRadius.circular(16),
+        gradient:LinearGradient(colors:busy?[const Color(0xffb49bdb),const Color(0xff9b83bd)]:[const Color(0xff9b6de3),const Color(0xff6331b4)])),
+        child:Material(color:Colors.transparent,borderRadius:BorderRadius.circular(16),
+          child:InkWell(borderRadius:BorderRadius.circular(16),onTap:busy?null:generate,
+            child:SizedBox(height:50,child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+              const Icon(Icons.auto_awesome,color:Colors.white,size:19),const SizedBox(width:8),
+              Text(busy?'正在创作…':'生成音乐',style:const TextStyle(color:Colors.white,fontSize:16,fontWeight:FontWeight.w600))
+            ]))))),
+      if(busy) const Padding(padding:EdgeInsets.only(top:8),child:LinearProgressIndicator()),
+      if(status.isNotEmpty) Padding(padding:const EdgeInsets.only(top:6),child:Text(status,textAlign:TextAlign.center,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12))),
+    ])),
   ]);
   Widget worksPage() => ListView(padding:const EdgeInsets.all(20),children:[
     const Text('我的作品',style:TextStyle(fontSize:27,fontWeight:FontWeight.bold,color:Color(0xff302044))),
@@ -236,10 +280,19 @@ class _StudioState extends State<Studio> {
     ])),const SizedBox(height:16),panel(const Text('MUSE 0.1 · ACE-Step 1.5\n开发测试版 · 暂不收费')),
   ]);
   @override Widget build(BuildContext context)=>Scaffold(
-    appBar:AppBar(backgroundColor:pale,title:const Row(children:[Icon(Icons.graphic_eq,color:purple),SizedBox(width:8),Text('MUSE',style:TextStyle(fontWeight:FontWeight.bold,color:Color(0xff40236f)))]),
+    appBar:AppBar(backgroundColor:pale,surfaceTintColor:Colors.transparent,toolbarHeight:54,title:Row(children:[Container(width:34,height:34,decoration:BoxDecoration(color:purple,borderRadius:BorderRadius.circular(10)),child:const Icon(Icons.graphic_eq,color:Colors.white,size:22)),const SizedBox(width:9),const Text('MUSE',style:TextStyle(fontSize:23,fontWeight:FontWeight.w700,color:Color(0xff40236f)))]),
       actions:[IconButton(onPressed:()=>setState(()=>tab=2),icon:const Icon(Icons.settings_outlined,color:purple))]),
     body:SafeArea(child:IndexedStack(index:tab,children:[createPage(),worksPage(),settingsPage()])),
-    bottomNavigationBar:NavigationBar(backgroundColor:Colors.white,indicatorColor:const Color(0xffede5f7),selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:const [
-      NavigationDestination(icon:Icon(Icons.auto_awesome),label:'创作'),NavigationDestination(icon:Icon(Icons.library_music_outlined),label:'作品'),NavigationDestination(icon:Icon(Icons.person_outline),label:'我的')]));
+    bottomNavigationBar:SafeArea(top:false,child:Padding(padding:const EdgeInsets.fromLTRB(16,3,16,5),
+      child:Material(color:Colors.white,borderRadius:BorderRadius.circular(23),elevation:0,
+        child:Row(children:[
+          for(final entry in [(Icons.auto_awesome_outlined,'创作'),(Icons.library_music_outlined,'作品'),(Icons.person_outline,'我的')].asMap().entries)
+            Expanded(child:Semantics(button:true,selected:tab==entry.key,child:InkWell(
+              borderRadius:BorderRadius.circular(20),onTap:()=>setState(()=>tab=entry.key),
+              child:Padding(padding:const EdgeInsets.symmetric(vertical:9),child:Column(mainAxisSize:MainAxisSize.min,children:[
+                Icon(entry.value.$1,size:24,color:tab==entry.key?purple:const Color(0xffaa9cbd)),
+                const SizedBox(height:3),Text(entry.value.$2,style:TextStyle(fontSize:11,fontWeight:tab==entry.key?FontWeight.w600:FontWeight.w400,color:tab==entry.key?purple:const Color(0xffaa9cbd)))
+              ])))))
+        ]))))); 
   @override void dispose(){ player.dispose(); prompt.dispose();lyrics.dispose();custom.dispose();address.dispose();token.dispose();super.dispose(); }
 }
