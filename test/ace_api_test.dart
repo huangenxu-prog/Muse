@@ -15,6 +15,7 @@ void main() {
     expect(p['lyrics'], '[Instrumental]');
     expect(p['thinking'], false);
     expect(p['audio_duration'], 30);
+    expect(p['audio_format'], 'wav');
     expect(p.containsKey('sample_query'), false);
   });
   test('submit, poll, download with bearer auth', () async {
@@ -40,6 +41,13 @@ void main() {
     final result=await api.query(id);
     expect(await api.download(result!.first['file'] as String),[1,2,3]);
     await expectLater(api.download('https://example.com/v1/audio?path=x'),throwsFormatException);
+  });
+  test('identifies WAV and legacy MP3 by actual bytes', () {
+    expect(AceApi.audioExtension([82,73,70,70,36,0,0,0,87,65,86,69]), 'wav');
+    expect(AceApi.audioExtension([73,68,51,4,0,0]), 'mp3');
+    expect(AceApi.audioExtension([255,251,144,0]), 'mp3');
+    expect(() => AceApi.audioExtension(utf8.encode('{"error":"missing"}')), throwsFormatException);
+    expect(() => AceApi.audioExtension([]), throwsFormatException);
   });
   test('failed generation surfaces error', () async {
     final api = AceApi('http://192.168.1.10:8001',client:MockClient((_) async =>
