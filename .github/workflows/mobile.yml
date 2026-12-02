@@ -15,6 +15,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check server syntax
         run: python3 -m py_compile server/start_muse.py server/muse_gateway.py server/muse_manager.pyw
+      - name: Test local queue and cancellation contract
+        run: |
+          python3 -m pip install fastapi httpx
+          python3 -m unittest server.test_gateway
       - uses: actions/upload-artifact@v4
         with:
           name: MUSE-Windows-Server

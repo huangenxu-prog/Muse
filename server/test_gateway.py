@@ -1,0 +1,54 @@
+"""Gateway contract tests: fake compute, real queue and cancellation state."""
+import os
+import tempfile
+import time
+import threading
+import unittest
+from unittest.mock import patch
+from pathlib import Path
+
+TMP=tempfile.TemporaryDirectory()
+os.environ["MUSE_ACE_ROOT"]=TMP.name
+os.environ.pop("ACESTEP_API_KEY",None)
+from server import muse_gateway as g
+from fastapi.testclient import TestClient
+
+class QueueTest(unittest.TestCase):
+    def test_cancel_isolated_and_terminal(self):
+        started=threading.Event()
+        cleaned=threading.Event()
+        def music(j):
+            started.set()
+            while True:
+                g.check_cancel(j)
+                time.sleep(.01)
+        def terminate():
+            cleaned.set()
+        def query(c,id):
+            return c.post("/query_result",json={"task_id_list":[id]}).json()["data"][0]
+        def wait(c,id,state):
+            deadline=time.monotonic()+5
+            while time.monotonic()<deadline:
+                row=query(c,id)
+                if row["state"]==state:return row
+                time.sleep(.02)
+            self.fail("job did not reach "+state+": "+str(query(c,id)))
+        with patch.object(g,"ensure_engine",return_value={"models_initialized":True,"llm_initialized":True}), patch.object(g,"call_music",side_effect=music), patch.object(g,"call_lyrics",return_value=[{"lyrics":"test lyrics"}]), patch.object(g,"terminate",side_effect=terminate):
+            with TestClient(g.app) as c:
+                self.assertEqual(c.get("/v1/muse/config").status_code,401)
+                a=c.post("/release_task",json={"prompt":"music"}).json()["data"]["task_id"]
+                self.assertTrue(started.wait(3))
+                b=c.post("/v1/muse/lyrics_task",json={"prompt":"lyrics"}).json()["data"]["task_id"]
+                z=c.post("/v1/muse/lyrics_task",json={"prompt":"cancel queued"}).json()["data"]["task_id"]
+                self.assertEqual(query(c,b)["state"],"queued")
+                self.assertEqual(c.post("/v1/muse/cancel",json={"task_id":z}).json()["data"]["state"],"cancelled")
+                self.assertEqual(query(c,a)["state"],"running")
+                self.assertEqual(c.post("/v1/muse/cancel",json={"task_id":a}).json()["data"]["state"],"cancelling")
+                wait(c,a,"cancelled")
+                self.assertTrue(cleaned.is_set())
+                wait(c,b,"succeeded")
+                self.assertEqual(query(c,z)["status"],3)
+                self.assertEqual(c.get("/v1/audio",params={"path":"../config.json"}).status_code,404)
+                self.assertTrue(Path(g.STATE).exists())
+
+if __name__=="__main__":unittest.main()

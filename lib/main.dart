@@ -43,7 +43,7 @@ class _StudioState extends State<Studio> {
   final player = AudioPlayer();
   SharedPreferences? prefs;
   Map<String,dynamic>? pending;
-  bool ready = false, cancelling = false;
+  bool ready = false, cancelling = false, taskViewOpen=false;
   final adminKey = TextEditingController();
   List<Map<String,dynamic>> works = [];
   int tab = 0, duration = 30;
@@ -159,10 +159,10 @@ class _StudioState extends State<Studio> {
       await p.setString('server',address.text.trim());
       await storage.write(key:'api_key',value:token.text.trim());
       final id=await a.submitLyrics(payload);
-      final job=<String,dynamic>{'id':id,'server':address.text.trim(),'kind':'lyrics','payload':payload,'description':prompt.text.trim(),'draft':draft()};
+      final job=<String,dynamic>{'id':id,'server':address.text.trim(),'kind':'lyrics','created':DateTime.now().toIso8601String(),'payload':payload,'description':prompt.text.trim(),'draft':draft()};
       if(!await p.setString('pending_task',jsonEncode(job))) throw Exception('无法保存任务编号：$id');
       pending=job;
-      if(mounted){setState((){});await collect(a,job);}
+      if(mounted){setState((){});unawaited(showTask());await collect(a,job);}
     } catch(e) {
       if (mounted) setState(()=>status='歌词创作失败：$e');
     } finally { a?.close(); if(mounted) setState(() { busy=false; writingLyrics=false; }); }
@@ -189,12 +189,13 @@ class _StudioState extends State<Studio> {
       await storage.write(key: 'api_key', value: token.text.trim());
       final id = await a.submit(payload);
       final job = <String,dynamic>{'id':id,'server':address.text.trim(),
-        'description':description,'name':songName.text.trim().isEmpty ? description.characters.take(20).toString() : songName.text.trim(),'payload':payload,'draft':draft()};
+        'created':DateTime.now().toIso8601String(),'description':description,'name':songName.text.trim().isEmpty ? description.characters.take(20).toString() : songName.text.trim(),'payload':payload,'draft':draft()};
       if (!await p.setString('pending_task',jsonEncode(job))) {
         throw Exception('无法保存任务编号：$id');
       }
       pending = job;
       if (!mounted) return;
+      setState((){}); unawaited(showTask());
       await collect(a,job);
     } catch(e) {
       if (mounted) setState(() => status = pending == null ? '提交失败：$e' : '任务已保留，可继续获取：$e');
@@ -291,6 +292,41 @@ class _StudioState extends State<Studio> {
     await persist();
     await clearPending();
     if (mounted) { setState(() { status = '创作任务完成'; }); notify('创作完成，前往作品收听'); }
+  }
+  Future<void> showTask() async {
+    if(taskViewOpen || !mounted || pending==null)return;
+    final job=pending!;
+    final titleText=job['kind']=='lyrics'?'AI 歌词创作':(job['name']??job['description']).toString();
+    final started=DateTime.tryParse(job['created']?.toString()??'')??DateTime.now();
+    taskViewOpen=true;
+    try {
+      await showModalBottomSheet<void>(context:context,isScrollControlled:true,backgroundColor:pale,showDragHandle:true,builder:(ctx)=>SafeArea(
+        child:StreamBuilder<int>(stream:Stream.periodic(const Duration(milliseconds:500),(v)=>v),builder:(c,s){
+          final active=pending==job;
+          final completed=!active && (status=='创作任务完成'||status.startsWith('歌词已生成'));
+          final elapsed=DateTime.now().difference(started);
+          return Padding(padding:const EdgeInsets.fromLTRB(26,10,26,28),child:Column(mainAxisSize:MainAxisSize.min,children:[
+            Text(active?'正在创作':completed?'创作完成':'任务结束',style:const TextStyle(fontSize:24,fontWeight:FontWeight.bold,color:Color(0xff40236f))),
+            const SizedBox(height:28),
+            Container(width:152,height:152,decoration:BoxDecoration(shape:BoxShape.circle,color:const Color(0xffede5f7),boxShadow:[BoxShadow(color:purple.withValues(alpha:.17),blurRadius:34,spreadRadius:10)]),
+              alignment:Alignment.center,child:active?const MuseWave():Icon(completed?Icons.check_circle:Icons.info_outline,color:purple,size:72)),
+            const SizedBox(height:28),
+            Text(titleText,textAlign:TextAlign.center,style:const TextStyle(fontSize:20,fontWeight:FontWeight.w700,color:Color(0xff40236f))),
+            const SizedBox(height:10),Text(status,textAlign:TextAlign.center,maxLines:4,overflow:TextOverflow.ellipsis),
+            if(active) ...[const SizedBox(height:8),Text('已用时 ${clock(elapsed)}',style:const TextStyle(color:purple))],
+            const SizedBox(height:22),
+            if(active) ...[
+              SizedBox(width:double.infinity,child:FilledButton(onPressed:()=>Navigator.pop(ctx),child:const Text('后台创作'))),
+              SizedBox(width:double.infinity,child:OutlinedButton(onPressed:cancelling?null:cancelPending,child:Text(cancelling?'正在取消…':'取消创作'))),
+              const Text('返回其他页面不会停止服务器任务。',style:TextStyle(fontSize:12,color:Color(0xff9686aa)))
+            ] else ...[
+              if(completed&&job['kind']!='lyrics')SizedBox(width:double.infinity,child:FilledButton(onPressed:(){Navigator.pop(ctx);if(mounted)setState(()=>tab=1);},child:const Text('查看作品'))),
+              SizedBox(width:double.infinity,child:OutlinedButton(onPressed:()=>Navigator.pop(ctx),child:const Text('继续创作')))
+            ]
+          ]));
+        })
+      ));
+    }finally{taskViewOpen=false;}
   }
   Future<void> cancelPending() async {
     final job=pending;
@@ -514,7 +550,7 @@ class _StudioState extends State<Studio> {
               Text(writingLyrics?'正在创作歌词…':busy?'正在创作…':pending!=null?'继续获取作品':'生成${duration<60?"$duration秒":"${duration~/60}分钟"}${instrumental?"纯音乐":"歌曲"}',style:const TextStyle(color:Colors.white,fontSize:16,fontWeight:FontWeight.w600))
             ]))))),
       if(busy) Padding(padding:const EdgeInsets.only(top:8),child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[const MuseWave(),const SizedBox(width:12),Text(writingLyrics?'AI 正在写词':'正在创作',style:const TextStyle(color:purple))])),
-      if(pending!=null) TextButton(onPressed:cancelling?null:cancelPending,child:Text(cancelling?'正在取消…':'取消创作')),
+      if(pending!=null) Row(mainAxisAlignment:MainAxisAlignment.center,children:[TextButton(onPressed:showTask,child:const Text('查看创作任务')),TextButton(onPressed:cancelling?null:cancelPending,child:Text(cancelling?'正在取消…':'取消创作'))]),
       if(status.isNotEmpty) Padding(padding:const EdgeInsets.only(top:6),child:InkWell(onTap:()=>showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('任务信息'),content:SingleChildScrollView(child:SelectableText(status)),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('关闭'))])),child:Text(status,textAlign:TextAlign.center,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12)))),
     ])),
   ]);
@@ -554,7 +590,14 @@ class _StudioState extends State<Studio> {
   @override Widget build(BuildContext context)=>Scaffold(
     appBar:AppBar(backgroundColor:pale,surfaceTintColor:Colors.transparent,toolbarHeight:54,title:Row(children:[Container(width:34,height:34,decoration:BoxDecoration(color:purple,borderRadius:BorderRadius.circular(10)),child:const Icon(Icons.graphic_eq,color:Colors.white,size:22)),const SizedBox(width:9),const Text('MUSE',style:TextStyle(fontSize:23,fontWeight:FontWeight.w700,color:Color(0xff40236f)))]),
       actions:[if(MediaQuery.viewInsetsOf(context).bottom>0) IconButton(tooltip:'收起键盘',onPressed:()=>FocusManager.instance.primaryFocus?.unfocus(),icon:const Icon(Icons.keyboard_hide_outlined,color:purple)),IconButton(onPressed:(){ FocusManager.instance.primaryFocus?.unfocus(); setState(()=>tab=2); },icon:const Icon(Icons.settings_outlined,color:purple))]),
-    body:SafeArea(child:GestureDetector(behavior:HitTestBehavior.translucent,onTap:()=>FocusManager.instance.primaryFocus?.unfocus(),child:IndexedStack(index:tab,children:[createPage(),worksPage(),settingsPage()]))),
+    body:SafeArea(child:GestureDetector(behavior:HitTestBehavior.translucent,onTap:()=>FocusManager.instance.primaryFocus?.unfocus(),child:Column(children:[
+      Expanded(child:IndexedStack(index:tab,children:[createPage(),worksPage(),settingsPage()])),
+      if(pending!=null && tab!=0) InkWell(onTap:showTask,child:Padding(padding:const EdgeInsets.symmetric(horizontal:20,vertical:6),child:Row(children:[const MuseWave(),const SizedBox(width:8),Expanded(child:Text(status,maxLines:1,overflow:TextOverflow.ellipsis)),const Icon(Icons.chevron_right,color:purple)]))),
+      if(playing!=null && works.any((w)=>w['file']==playing)) Padding(padding:const EdgeInsets.fromLTRB(16,4,16,4),child:panel(Row(children:[
+        Expanded(child:InkWell(onTap:()=>showPlayer(works.firstWhere((w)=>w['file']==playing)),child:Row(children:[const Icon(Icons.music_note,color:purple),const SizedBox(width:8),Expanded(child:Text(works.firstWhere((w)=>w['file']==playing)['name'].toString(),maxLines:1,overflow:TextOverflow.ellipsis))]))),
+        StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,s)=>IconButton(onPressed:()=>play(works.firstWhere((w)=>w['file']==playing)),icon:Icon(s.data?.playing==true && s.data?.processingState!=ProcessingState.completed?Icons.pause_circle:Icons.play_circle,color:purple)))
+      ])))
+    ]))),
     bottomNavigationBar:SafeArea(top:false,child:Padding(padding:const EdgeInsets.fromLTRB(16,3,16,5),
       child:Material(color:Colors.white,borderRadius:BorderRadius.circular(23),elevation:0,
         child:Row(children:[

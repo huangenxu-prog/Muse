@@ -46,6 +46,7 @@ queue=deque()
 cv=threading.Condition(threading.RLock())
 active=None
 child=None
+engine_health={}
 stop=False
 for j in jobs.values():
     if j["state"] in ("queued","running","cancelling"):
@@ -70,7 +71,8 @@ def rpc(path,body=None,timeout=10):
     if isinstance(value,dict) and value.get("code",200)!=200: raise RuntimeError(str(value.get("error")))
     return value.get("data",value) if isinstance(value,dict) else value
 def terminate():
-    global child
+    global child,engine_health
+    engine_health={}
     p=child
     if p is None:return
     if p.poll() is None:
@@ -81,7 +83,7 @@ def terminate():
             p.wait(timeout=10)
     child=None
 def ensure_engine(j):
-    global child
+    global child,engine_health
     if child is None or child.poll() is not None:
         cfg=dict(j["config"])
         env=dict(os.environ, MUSE_BIND="127.0.0.1",MUSE_PORT="8002",
@@ -100,7 +102,9 @@ def ensure_engine(j):
         if child.poll() is not None:raise RuntimeError("音乐引擎启动失败，请查看 engine.log")
         try:
             h=rpc("/health",timeout=2)
-            if h.get("models_initialized"):return h
+            if h.get("models_initialized"):
+                engine_health=h
+                return h
         except (OSError,ValueError,RuntimeError):pass
         time.sleep(1)
     raise TimeoutError("模型加载超时")
@@ -152,7 +156,13 @@ def call_music(j):
             tmp.replace(target)
         finally:
             tmp.unlink(missing_ok=True)
-        result.append({"file":"/v1/audio?path="+name,"lyrics":body.get("lyrics",""),"metas":row.get("metas",{})})
+        metas=dict(row.get("metas") or {})
+        try:
+            import soundfile
+            metas["duration"]=round(soundfile.info(str(target)).duration,2)
+        except Exception:
+            pass
+        result.append({"file":"/v1/audio?path="+name,"lyrics":body.get("lyrics",""),"metas":metas})
     if not result:raise RuntimeError("未获得音频")
     return result
 def worker():
@@ -211,7 +221,7 @@ def submit(kind,payload):
 @app.get("/health")
 def health():
     # Gateway readiness is different from lazy-loaded model readiness.
-    return envelope({"status":"ok","service":"MUSE","models_initialized":bool(child and child.poll() is None),"gateway":True,"llm_configured":config["lyrics_model"]!="off"})
+    return envelope({"status":"ok","service":"MUSE","models_initialized":bool(engine_health.get("models_initialized") and child and child.poll() is None),"llm_initialized":bool(engine_health.get("llm_initialized") and child and child.poll() is None),"gateway":True,"llm_configured":config["lyrics_model"]!="off"})
 @app.post("/release_task")
 def release(body:dict,authorization:str=Header(default="")):
     auth(authorization)
