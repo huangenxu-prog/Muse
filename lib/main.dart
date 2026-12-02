@@ -60,6 +60,7 @@ class _StudioState extends State<Studio> {
   }
   AceApi api() => AceApi(address.text, key: token.text.trim());
   Future<void> check() async {
+    FocusManager.instance.primaryFocus?.unfocus();
     if (checking) return;
     setState(() { checking = true; connection = '连接中…'; });
     AceApi? a;
@@ -72,6 +73,7 @@ class _StudioState extends State<Studio> {
     finally { a?.close(); if (mounted) setState(() => checking = false); }
   }
   Future<void> generate() async {
+    FocusManager.instance.primaryFocus?.unfocus();
     if (busy) return;
     if (prompt.text.trim().isEmpty) { notify('请输入音乐描述'); return; }
     if (!instrumental && !autoLyrics && lyrics.text.trim().isEmpty) { notify('请输入歌词'); return; }
@@ -180,7 +182,7 @@ class _StudioState extends State<Studio> {
       borderRadius: BorderRadius.circular(large ? 14 : 24),
       child: InkWell(
         borderRadius: BorderRadius.circular(large ? 14 : 24),
-        onTap: tap,
+        onTap: tap == null ? null : () { FocusManager.instance.primaryFocus?.unfocus(); tap(); },
         child: Padding(padding: EdgeInsets.symmetric(horizontal: large ? 12 : 14, vertical: large ? 12 : 8),
           child: Center(child: Text(label, style: TextStyle(fontSize: 14, fontWeight: active ? FontWeight.w600 : FontWeight.w500,
             color: active ? Colors.white : const Color(0xff8063a8))))),
@@ -194,11 +196,14 @@ class _StudioState extends State<Studio> {
     ]);
   Widget field(TextEditingController controller, String hint, {int lines = 3, int? limit}) =>
     TextField(controller: controller, minLines: lines, maxLines: lines, maxLength: limit,
+      onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+      textInputAction: lines > 1 ? TextInputAction.newline : TextInputAction.done,
+      onSubmitted: (_) => FocusManager.instance.primaryFocus?.unfocus(),
       enabled: !busy, style: const TextStyle(fontSize: 14, height: 1.45, color: Color(0xff302044)),
       decoration: InputDecoration(hintText: hint, hintStyle: const TextStyle(color: Color(0xffa89ab9),fontSize: 14),
         contentPadding: const EdgeInsets.all(14), counterStyle: const TextStyle(color: Color(0xff9686aa),fontSize: 11)));
   Widget createPage() => Column(children: [
-    Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(20,8,20,8),children: [
+    Expanded(child: ListView(keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,padding: const EdgeInsets.fromLTRB(20,8,20,8),children: [
       const Text('让灵感成为音乐', style: TextStyle(fontSize: 25,fontWeight: FontWeight.w700,color: Color(0xff302044))),
       const SizedBox(height: 3),
       const Text('属于你的 AI 音乐工作室',style: TextStyle(fontSize: 13,color: Color(0xff8063a8))),
@@ -268,12 +273,12 @@ class _StudioState extends State<Studio> {
       return panel(Slider(value:pos,max:total>0?total.toDouble():1,onChanged:total>0?(v)=>player.seek(Duration(milliseconds:v.toInt())):null));
     }),
   ]);
-  Widget settingsPage() => ListView(padding:const EdgeInsets.all(20),children:[
+  Widget settingsPage() => ListView(keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,padding:const EdgeInsets.all(20),children:[
     const Text('我的',style:TextStyle(fontSize:27,fontWeight:FontWeight.bold,color:Color(0xff302044))),
     const SizedBox(height:16),panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
       title('服务器设置'),const SizedBox(height:12),
-      TextField(controller:address,enabled:!busy&&!checking,keyboardType:TextInputType.url,autocorrect:false,decoration:const InputDecoration(labelText:'服务器地址',hintText:'http://192.168.1.100:8001')),
-      const SizedBox(height:12),TextField(controller:token,enabled:!busy&&!checking,obscureText:true,decoration:const InputDecoration(labelText:'API Key（可选）')),
+      TextField(controller:address,onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,onSubmitted:(_)=>FocusManager.instance.primaryFocus?.unfocus(),enabled:!busy&&!checking,keyboardType:TextInputType.url,autocorrect:false,decoration:const InputDecoration(labelText:'服务器地址',hintText:'http://192.168.1.100:8001')),
+      const SizedBox(height:12),TextField(controller:token,onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,onSubmitted:(_)=>FocusManager.instance.primaryFocus?.unfocus(),enabled:!busy&&!checking,obscureText:true,decoration:const InputDecoration(labelText:'API Key（可选）')),
       const SizedBox(height:12),FilledButton(onPressed:busy||checking?null:check,child:Text(checking?'连接中…':'测试连接并保存')),
       if(connection.isNotEmpty) Text(connection),
       const SizedBox(height:8),const Text('手机和电脑接入同一局域网。公网服务器必须使用 HTTPS。'),
@@ -281,14 +286,14 @@ class _StudioState extends State<Studio> {
   ]);
   @override Widget build(BuildContext context)=>Scaffold(
     appBar:AppBar(backgroundColor:pale,surfaceTintColor:Colors.transparent,toolbarHeight:54,title:Row(children:[Container(width:34,height:34,decoration:BoxDecoration(color:purple,borderRadius:BorderRadius.circular(10)),child:const Icon(Icons.graphic_eq,color:Colors.white,size:22)),const SizedBox(width:9),const Text('MUSE',style:TextStyle(fontSize:23,fontWeight:FontWeight.w700,color:Color(0xff40236f)))]),
-      actions:[IconButton(onPressed:()=>setState(()=>tab=2),icon:const Icon(Icons.settings_outlined,color:purple))]),
-    body:SafeArea(child:IndexedStack(index:tab,children:[createPage(),worksPage(),settingsPage()])),
+      actions:[if(MediaQuery.viewInsetsOf(context).bottom>0) IconButton(tooltip:'收起键盘',onPressed:()=>FocusManager.instance.primaryFocus?.unfocus(),icon:const Icon(Icons.keyboard_hide_outlined,color:purple)),IconButton(onPressed:(){ FocusManager.instance.primaryFocus?.unfocus(); setState(()=>tab=2); },icon:const Icon(Icons.settings_outlined,color:purple))]),
+    body:SafeArea(child:GestureDetector(behavior:HitTestBehavior.translucent,onTap:()=>FocusManager.instance.primaryFocus?.unfocus(),child:IndexedStack(index:tab,children:[createPage(),worksPage(),settingsPage()]))),
     bottomNavigationBar:SafeArea(top:false,child:Padding(padding:const EdgeInsets.fromLTRB(16,3,16,5),
       child:Material(color:Colors.white,borderRadius:BorderRadius.circular(23),elevation:0,
         child:Row(children:[
           for(final entry in [(Icons.auto_awesome_outlined,'创作'),(Icons.library_music_outlined,'作品'),(Icons.person_outline,'我的')].asMap().entries)
             Expanded(child:Semantics(button:true,selected:tab==entry.key,child:InkWell(
-              borderRadius:BorderRadius.circular(20),onTap:()=>setState(()=>tab=entry.key),
+              borderRadius:BorderRadius.circular(20),onTap:(){ FocusManager.instance.primaryFocus?.unfocus(); setState(()=>tab=entry.key); },
               child:Padding(padding:const EdgeInsets.symmetric(vertical:9),child:Column(mainAxisSize:MainAxisSize.min,children:[
                 Icon(entry.value.$1,size:24,color:tab==entry.key?purple:const Color(0xffaa9cbd)),
                 const SizedBox(height:3),Text(entry.value.$2,style:TextStyle(fontSize:11,fontWeight:tab==entry.key?FontWeight.w600:FontWeight.w400,color:tab==entry.key?purple:const Color(0xffaa9cbd)))
