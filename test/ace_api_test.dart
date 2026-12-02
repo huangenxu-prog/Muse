@@ -1,10 +1,52 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:muse/ace_api.dart';
+import 'package:muse/muse_network.dart';
 
 void main() {
+  test('pinned endpoint and private route are limited to exact configured origin',(){
+    expect(isMusePublic(Uri.parse(musePublicAddress)),isTrue);
+    expect(isMusePublic(Uri.parse('https://39.174.168.96:443')),isFalse);
+    expect(isMusePublic(Uri.parse('https://example.com:8443')),isFalse);
+    expect(isPrivateHost('192.168.1.102'),isTrue);
+    expect(isPrivateHost('39.174.168.96'),isFalse);
+  });
+  test('same HTTPS origin falls back with unchanged idempotent submission',()async{
+    final origin=Uri.parse(musePublicAddress);
+    final id=List.filled(48,'a').join();
+    final seen=<String>[];
+    final routes=<String>[];
+    final c=MuseRouteClient(origin:origin,lanClient:()=>MockClient((r)async{
+      seen.add(r.body);
+      expect(r.url.origin,origin.origin);
+      throw const SocketException('network disconnected');
+    }),publicClient:()=>MockClient((r)async{
+      seen.add(r.body);
+      expect(r.url.origin,origin.origin);
+      expect(r.headers['authorization'],'Bearer test');
+      return http.Response(jsonEncode({'code':200,'data':{'task_id':id}}),200);
+    }),onRoute:routes.add);
+    final a=AceApi(musePublicAddress,key:'test',client:c);
+    addTearDown(a.close);
+    expect(await a.submit({'client_request_id':id,'prompt':'test'}),id);
+    expect(seen.length,2);expect(seen[0],seen[1]);expect(routes,['public']);
+  });
+  test('do not fall back after unauthorized response or replay non-idempotent request',()async{
+    var publicCalls=0;
+    final origin=Uri.parse(musePublicAddress);
+    final c=MuseRouteClient(origin:origin,lanClient:()=>MockClient((r)async{
+      if(r.method=='GET')return http.Response('Unauthorized',401);
+      throw const SocketException('disconnected');
+    }),publicClient:()=>MockClient((r)async{publicCalls++;return http.Response('{}',200);}));
+    final a=AceApi(musePublicAddress,client:c);
+    addTearDown(a.close);
+    await expectLater(a.health(),throwsA(isA<AceRequestError>()));
+    await expectLater(a.submit({'prompt':'no id'}),throwsA(isA<SocketException>()));
+    expect(publicCalls,0);
+  });
   test('HTTP is restricted to local addresses', () {
     expect(() => AceApi('http://example.com:8001'), throwsFormatException);
     expect(() => AceApi('http://192.168.1.10:8001').close(), returnsNormally);

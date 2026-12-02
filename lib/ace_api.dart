@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
+import 'muse_network.dart';
 
 class AceRequestError implements Exception {
   final int code; final String message;
@@ -20,8 +21,8 @@ class AceApi {
   final Uri base;
   final String key;
   final http.Client client;
-  AceApi(String address, {this.key = '', http.Client? client})
-      : base = Uri.parse(address.trim()), client = client ?? http.Client() {
+  factory AceApi(String address,{String key='',http.Client? client,String? lanHost,void Function(String)? onRoute}){
+    final base=Uri.parse(address.trim());
     if (!['http', 'https'].contains(base.scheme) || base.host.isEmpty ||
         base.userInfo.isNotEmpty || base.hasQuery || base.hasFragment ||
         (base.path.isNotEmpty && base.path != '/')) {
@@ -30,7 +31,9 @@ class AceApi {
     if (base.scheme == 'http' && !_local(base.host)) {
       throw const FormatException('非局域网服务器必须使用 HTTPS');
     }
+    return AceApi._(base,key,client??museClient(base,lanHost:lanHost,onRoute:onRoute));
   }
+  AceApi._(this.base,this.key,this.client);
   static bool _local(String host) {
     final p = host.split('.').map(int.tryParse).toList();
     return host == 'localhost' || host == '::1' || host.endsWith('.local') ||
@@ -64,8 +67,8 @@ class AceApi {
   }
   String taskState='';
   int ahead=0;
-  Future<void> health() async { await _request('/health'); }
-  Future<Map<String,dynamic>> engineHealth() async=>Map<String,dynamic>.from(await _request('/health') as Map);
+  Future<void> health() async { await _request('/health',null,const Duration(seconds:15)); }
+  Future<Map<String,dynamic>> engineHealth() async=>Map<String,dynamic>.from(await _request('/health',null,const Duration(seconds:15)) as Map);
   Future<Map<String,dynamic>> engineStats() async=>Map<String,dynamic>.from(await _request('/v1/muse/stats') as Map);
   Future<bool> supportsGateway() async { final data=await _request('/health'); return data is Map && data['gateway']==true && data['idempotent_submit']==true; }
   Future<String> submitLyrics(Map<String,dynamic> payload) async {

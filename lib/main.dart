@@ -12,6 +12,8 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'ace_api.dart';
 import 'engine_settings.dart';
+import 'muse_network.dart';
+import 'hold_to_cancel.dart';
 
 const purple = Color(0xff7546cb);
 const pale = Color(0xfff7f4fc);
@@ -56,7 +58,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   int lastSavedSecond=-1;
   String? previousLyrics;
   final prompt = TextEditingController(), lyrics = TextEditingController(),
-    custom = TextEditingController(), address = TextEditingController(),
+    custom = TextEditingController(), address = TextEditingController(), remoteAddress=TextEditingController(),
     token = TextEditingController();
   final storage = const FlutterSecureStorage();
   final player = AudioPlayer();
@@ -82,6 +84,13 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   List<Map<String,dynamic>> works = [];
   int tab = 0, duration = 30;
   String style = '自动', voice = '自动', status = '', connection = '';
+  String connectionState='unknown',connectedRoute='';
+  bool probing=false;
+  Timer? connectionTimer;
+  String get serverAddress=>remoteAddress.text.trim().isNotEmpty?remoteAddress.text.trim():address.text.trim();
+  String get connectionSignature=>jsonEncode([address.text.trim(),remoteAddress.text.trim(),token.text.trim()]);
+  String? lastCheckedSignature;
+  bool get connectionConfigured=>serverAddress.isNotEmpty;
   String? playing;
   bool instrumental = false, busy = false, checking = false, writingLyrics = false;
   @override void initState() {
@@ -190,7 +199,13 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       final records=(jsonDecode(p.getString('music_jobs')??'[]') as List).map((v)=>Map<String,dynamic>.from(v as Map)).toList();
       if(job!=null && job['kind']!='lyrics' && !records.any((v)=>v['id']==job['id']))records.insert(0,job);
       setState(() {
-        prefs=p; works=list; address.text=p.getString('server')??''; token.text=key; adminKey.text=admin; pending=job?['kind']=='lyrics'?job:null; musicJobs=records;
+        prefs=p; works=list;
+        final oldServer=p.getString('server')??'';
+        final oldUri=Uri.tryParse(oldServer);
+        final migrate=oldServer.isEmpty||(oldUri!=null&&(isMusePublic(oldUri)||isMuseLan(oldUri)));
+        address.text=p.getString('server_lan')??(migrate?museLanAddress:oldUri?.scheme=='http'?oldServer:'');
+        remoteAddress.text=p.getString('server_public')??(migrate?musePublicAddress:oldUri?.scheme=='https'?oldServer:'');
+        token.text=key; adminKey.text=admin; pending=job?['kind']=='lyrics'?job:null; musicJobs=records;
         try { final d=p.getString('draft'); if(d!=null) applyDraft(Map<String,dynamic>.from(jsonDecode(d) as Map)); } catch(_) {}
         if(author.text.isEmpty)author.text=p.getString('author')??'';
         try{final raw=p.getString('lyric_draft');if(raw!=null){final d=jsonDecode(raw) as Map;lyricTopic.text=d['topic']?.toString()??'';lyricCustom.text=d['custom']?.toString()??'';lyricOutput.text=d['lyrics']?.toString()??'';final st=d['style'];if(lyricStyles.contains(st))lyricStyle=st as String;final du=d['duration'];if([15,30,60,120,180,300].contains(du))lyricDuration=du as int;}}catch(_){}
@@ -212,29 +227,77 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     } catch (e) { if (mounted) { setState(() => ready = true); notify('读取设置失败：$e'); } }
   }
   @override void didChangeAppLifecycleState(AppLifecycleState state){
-    if(state==AppLifecycleState.resumed){unawaited(presentCompletion());}
+    if(state==AppLifecycleState.resumed){unawaited(presentCompletion());if(showingSettings)unawaited(refreshConnection());}
     if(state==AppLifecycleState.paused||state==AppLifecycleState.inactive){draftTimer?.cancel();unawaited(saveDraft());}
   }
-  void openSettings(){FocusManager.instance.primaryFocus?.unfocus();if(mounted)setState(()=>showingSettings=true);}
+  void openSettings(){
+    FocusManager.instance.primaryFocus?.unfocus();
+    if(!mounted)return;
+    setState(()=>showingSettings=true);
+    unawaited(refreshConnection());
+    connectionTimer?.cancel();connectionTimer=Timer.periodic(const Duration(seconds:20),(_){if(mounted&&showingSettings&&appForeground&&(lastCheckedSignature==null||lastCheckedSignature==connectionSignature))unawaited(refreshConnection());});
+  }
+  void closeSettings(){connectionTimer?.cancel();if(mounted)setState(()=>showingSettings=false);}
+  void connectionEdited(String _){if(mounted)setState((){connectionState='unknown';connectedRoute='';connection='配置已修改，尚未检测';});}
   void notify(String text) {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
   Future<void> persist() async {
     if (!await (prefs ?? await SharedPreferences.getInstance()).setString('works', jsonEncode(works))) { throw Exception('无法保存作品记录'); }
   }
-  AceApi api() => AceApi(address.text, key: token.text.trim());
-  Future<void> check() async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    if (checking) return;
-    setState(() { checking = true; connection = '连接中…'; });
+  String? get localTlsHost{
+    final local=Uri.tryParse(address.text.trim());
+    return local!=null&&local.scheme=='http'&&isPrivateHost(local.host)?local.host:null;
+  }
+  AceApi api({void Function(String)? onRoute})=>AceApi(serverAddress,key:token.text.trim(),lanHost:localTlsHost,onRoute:onRoute);
+  AceApi jobApi(Map<String,dynamic> job){
+    var endpoint=job['server'].toString();
+    var host=job['lan_host']?.toString();
+    // Migrate older pending records only for the explicitly known same MUSE server.
+    final old=Uri.tryParse(endpoint);
+    final current=Uri.tryParse(serverAddress);
+    if(old!=null&&current!=null&&isMusePublic(current)&&(isMuseLan(old)||isMusePublic(old))){
+      endpoint=serverAddress;host=localTlsHost;
+    }
+    return AceApi(endpoint,key:token.text.trim(),lanHost:host);
+  }
+  Future<void> saveConnection()async{
+    final pp=prefs??await SharedPreferences.getInstance();
+    await pp.setString('server',serverAddress);
+    await pp.setString('server_lan',address.text.trim());
+    await pp.setString('server_public',remoteAddress.text.trim());
+    await storage.write(key:'api_key',value:token.text.trim());
+  }
+  Future<void> refreshConnection({bool save=false})async{
+    if(!mounted||checking||probing)return;
+    if(!connectionConfigured){setState((){connectionState='unknown';connection='未配置服务器';connectedRoute='';});return;}
+    final signature=connectionSignature;
+    setState((){probing=true;checking=save;connectionState='checking';connection='正在检测连接…';});
     AceApi? a;
-    try {
-      a = api(); await a.health();
-      await (prefs ?? await SharedPreferences.getInstance()).setString('server', address.text.trim());
-      await storage.write(key: 'api_key', value: token.text.trim());
-      if (mounted) setState(() => connection = '连接成功，设置已保存');
-    } catch (e) { if (mounted) setState(() => connection = '连接失败：$e'); }
-    finally { a?.close(); if (mounted) setState(() => checking = false); }
+    String route='';
+    try{
+      final local=address.text.trim(),remote=remoteAddress.text.trim();
+      if(local.isNotEmpty){final u=Uri.parse(local);if(u.scheme!='http'||!isPrivateHost(u.host)||u.userInfo.isNotEmpty||u.hasQuery||u.hasFragment||(u.path.isNotEmpty&&u.path!='/'))throw const FormatException('内网地址应为私有 IPv4 HTTP 地址');}
+      if(remote.isNotEmpty&&Uri.parse(remote).scheme!='https')throw const FormatException('外网地址必须使用 HTTPS');
+      a=api(onRoute:(v)=>route=v);
+      final info=await a.engineHealth();
+      if(info['gateway']!=true||info['status']!='ok')throw const FormatException('不是可用的 MUSE 服务');
+      if(!mounted||signature!=connectionSignature)return;
+      if(save)await saveConnection();
+      if(!mounted||signature!=connectionSignature)return;
+      setState((){
+        lastCheckedSignature=signature;connectionState='connected';
+        connectedRoute=route=='lan'?'内网 HTTPS':route=='public'?'外网 HTTPS':remote.isNotEmpty?'HTTPS':'内网 HTTP';
+        connection=save?'连接成功，设置已保存':'服务连接正常';
+      });
+    }catch(e){
+      if(mounted&&signature==connectionSignature)setState((){lastCheckedSignature=signature;connectionState='error';connectedRoute='';connection='连接失败：$e';});
+    }finally{a?.close();if(mounted)setState((){checking=false;probing=false;});}
+  }
+  Future<void> check()async{
+    FocusManager.instance.primaryFocus?.unfocus();
+    if(taskActive)return;
+    await refreshConnection(save:true);
   }
   String newRequestId()=>List.generate(24,(_)=>math.Random.secure().nextInt(256).toRadixString(16).padLeft(2,'0')).join();
   Future<void> saveMusicJobs(){
@@ -284,7 +347,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if(taskActive||!ready)return;
     if(lyricTopic.text.trim().isEmpty){notify('请输入创作主题');return;}
     if(lyricStyle=='自定义'&&lyricCustom.text.trim().isEmpty){notify('请输入歌词风格');return;}
-    if(address.text.trim().isEmpty){openSettings();notify('请先设置服务器');return;}
+    if(!connectionConfigured){openSettings();notify('请先设置服务器');return;}
     if(lyricOutput.text.trim().isNotEmpty){
       final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('重新生成歌词？'),content:const Text('成功后替换当前歌词，失败时保留原文。'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('取消')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('重新生成'))]));
       if(yes!=true||!mounted||taskActive)return;
@@ -294,9 +357,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     try{
       a=api();
       final payload=<String,dynamic>{'prompt':lyricTopic.text.trim(),'style':lyricStyle=='自定义'?lyricCustom.text.trim():lyricStyle=='自动'?'':lyricStyle,'duration':lyricDuration,'voice':'自动'};
-      final pp=prefs??await SharedPreferences.getInstance();
-      await pp.setString('server',address.text.trim());await storage.write(key:'api_key',value:token.text.trim());
-      final job=<String,dynamic>{'id':newRequestId(),'submitted':false,'server':address.text.trim(),'kind':'lyrics','created':DateTime.now().toIso8601String(),'payload':payload,'description':lyricTopic.text.trim(),'phase':'submitting','message':'正在提交任务…'};
+      await saveConnection();
+      final job=<String,dynamic>{'id':newRequestId(),'submitted':false,'server':serverAddress,'lan_host':localTlsHost,'kind':'lyrics','created':DateTime.now().toIso8601String(),'payload':payload,'description':lyricTopic.text.trim(),'phase':'submitting','message':'正在提交任务…'};
       await savePending(job);
       if(mounted){setState((){});unawaited(showTask(job));}
       await submitIntent(a,job);
@@ -323,18 +385,17 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if(taskActive||!ready)return;
     if (prompt.text.trim().isEmpty) { notify('请输入音乐描述'); return; }
     if (!instrumental && lyrics.text.trim().isEmpty) { notify('请输入或粘贴歌词，纯音乐请开启纯音乐开关'); return; }
-    if (address.text.trim().isEmpty) { openSettings(); notify('请先设置服务器'); return; }
+    if (!connectionConfigured) { openSettings(); notify('请先设置服务器'); return; }
     if (selectedStyles.contains('自定义') && custom.text.trim().isEmpty) { notify('请输入自定义风格'); return; }
     setState(()=>submittingMusic=true);
     try {
       final description=prompt.text.trim();
       final payload=AceApi.payload(prompt:description,lyrics:lyrics.text,instrumental:instrumental,duration:duration,
         voice:{'自动':'自动','男声':'male vocals','女声':'female vocals','男女合唱':'male and female duet'}[voice]!,style:resolvedStyle);
-      final job=<String,dynamic>{'id':newRequestId(),'submitted':false,'server':address.text.trim(),'kind':'music',
+      final job=<String,dynamic>{'id':newRequestId(),'submitted':false,'server':serverAddress,'lan_host':localTlsHost,'kind':'music',
         'created':DateTime.now().toIso8601String(),'description':description,'name':songName.text.trim().isEmpty?description.characters.take(20).toString():songName.text.trim(),
         'author':author.text.trim(),'payload':payload,'draft':draft(),'phase':'submitting','message':'正在提交任务…'};
-      final p=prefs??await SharedPreferences.getInstance();
-      await p.setString('server',address.text.trim());await storage.write(key:'api_key',value:token.text.trim());
+      await saveConnection();
       await savePending(job);
       if(!mounted)return;
       setState((){});
@@ -347,7 +408,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if(!mounted||isTerminal(job)||!monitoring.add(job))return;
     AceApi? a;
     try{
-      a=AceApi(job['server'] as String,key:token.text.trim());
+      a=jobApi(job);
       updateJob(job,'正在连接服务器…');
       await submitIntent(a,job);
       await collect(a,job);
@@ -365,7 +426,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     setState(() { busy = true; writingLyrics=job['kind']=='lyrics'; status = '正在恢复创作任务…'; });
     AceApi? a;
     try {
-      a = AceApi(job['server'] as String,key:token.text.trim());
+      a = jobApi(job);
       await submitIntent(a,job);
       await collect(a,job);
     } catch(e) {
@@ -499,7 +560,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
               const SizedBox(height:20),
               if(retry)SizedBox(width:double.infinity,child:OutlinedButton(onPressed:()=>lyricJob?resumePending():monitorMusic(job),child:const Text('继续获取结果'))),
               SizedBox(width:double.infinity,child:FilledButton(onPressed:()=>Navigator.pop(ctx),child:const Text('后台创作'))),
-              SizedBox(width:double.infinity,child:TextButton(onPressed:cancelBusy||job['phase']=='saving'||job['submitted']==false?null:()=>lyricJob?cancelPending():cancelMusic(job),child:Text(cancelBusy?'正在取消…':'取消创作'))),
+              const SizedBox(height:16),
+              HoldToCancel(key:ValueKey(job['id']),enabled:!cancelBusy&&job['phase']!='saving'&&job['phase']!='cancelling'&&job['submitted']!=false,label:cancelBusy||job['phase']=='cancelling'?'正在取消…':'长按 5 秒取消创作',onCancel:(){if(lyricJob){if(pending==job)unawaited(cancelPending());}else{unawaited(cancelMusic(job));}}),
               if(retry&&job['submitted']==true)TextButton(onPressed:()=>lyricJob?discardMissing():discardMusicRecord(job),child:const Text('清除失效记录'))
             ]else if(result!=null)...[
               Text(result['name'].toString(),textAlign:TextAlign.center,style:TextStyle(fontSize:22,fontWeight:FontWeight.w600,color:heading)),
@@ -537,11 +599,10 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if(isTerminal(job)||cancellingMusic.contains(job))return;
     if(job['submitted']==false){notify('提交尚未确认，请先继续获取任务');return;}
     if(job['phase']=='saving'){notify('音乐已完成，正在保存作品');return;}
-    final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('取消创作？'),content:Text('停止《${job['name']}》的服务器任务，不影响其他歌曲。'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('返回')),TextButton(onPressed:()=>Navigator.pop(c,true),child:const Text('取消创作'))]));
-    if(yes!=true||!mounted||isTerminal(job)||job['phase']=='saving'||!cancellingMusic.add(job))return;
+    if(!mounted||isTerminal(job)||job['phase']=='saving'||job['phase']=='cancelling'||!cancellingMusic.add(job))return;
     setState((){});AceApi? a;
     try{
-      a=AceApi(job['server'] as String,key:token.text.trim());
+      a=jobApi(job);
       final state=await a.cancel(job['id'] as String);
       if(!isTerminal(job)){
         if(state=='cancelled')await finishJob(job,'cancelled','服务器已确认取消');
@@ -562,12 +623,11 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     final job=pending;
     if(job==null || cancelling)return;
     if(job['submitted']==false){notify('提交结果尚未确认，请先继续获取任务');return;}
-    final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('取消创作？'),content:const Text('将请求服务器停止此任务。'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('继续创作')),TextButton(onPressed:()=>Navigator.pop(c,true),child:const Text('取消创作'))]));
-    if(yes!=true || !mounted || pending!=job)return;
+    if(!mounted||pending!=job||isTerminal(job)||job['phase']=='cancelling')return;
     setState(()=>cancelling=true);
     AceApi? a;
     try {
-      a=AceApi(job['server'] as String,key:token.text.trim());
+      a=jobApi(job);
       final state=await a.cancel(job['id'] as String);
       if(!mounted)return;
       setState(()=>status=state=='cancelled'?'服务器已确认取消':state=='cancelling'?'正在停止服务器任务…':'任务已经结束，请获取结果');
@@ -583,7 +643,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   bool openingEngine=false;
   Future<void> modelSettings() async {
     if(checking||openingEngine)return;
-    if(address.text.trim().isEmpty){notify('请先设置服务器地址');return;}
+    if(address.text.trim().isEmpty){notify('引擎管理仅限内网，请先设置内网地址');return;}
     if(adminKey.text.trim().isEmpty){
       final key=await showDialog<String>(context:context,builder:(ctx){
         var value='';
@@ -853,16 +913,35 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     Text('服务器连接',style:TextStyle(fontSize:13,fontWeight:FontWeight.w600,color:muted)),
     const SizedBox(height:8),
     panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      TextField(controller:address,onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,
-        enabled:!busy&&!checking&&pending==null&&activeMusic==0&&!submittingMusic,keyboardType:TextInputType.url,autocorrect:false,
-        decoration:const InputDecoration(labelText:'服务器地址',hintText:'http://192.168.1.100:8001',prefixIcon:Icon(Icons.dns_outlined))),
+      Row(children:[
+        Container(width:42,height:42,decoration:BoxDecoration(color:tint,borderRadius:BorderRadius.circular(13)),child:Icon(Icons.dns_outlined,color:accent)),
+        const SizedBox(width:12),
+        Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text('服务器连接',style:TextStyle(color:heading,fontSize:16,fontWeight:FontWeight.w600)),
+          const SizedBox(height:4),
+          Row(children:[
+            Container(width:8,height:8,decoration:BoxDecoration(shape:BoxShape.circle,color:connectionState=='connected'?const Color(0xff329568):connectionState=='error'?Colors.red:connectionState=='checking'?Colors.orange:subtle)),
+            const SizedBox(width:6),
+            Expanded(child:Text(connectionState=='connected'?'已连接 · $connectedRoute':connectionState=='error'?'连接失败':connectionState=='checking'?'正在连接':'未检测',style:TextStyle(fontSize:12,color:muted)))
+          ])
+        ])),
+        IconButton(tooltip:'刷新连接状态',onPressed:probing||checking?null:()=>refreshConnection(),icon:Icon(Icons.refresh,color:accent))
+      ]),
+      const Divider(height:24),
+      TextField(controller:address,onChanged:connectionEdited,onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,
+        enabled:!taskActive&&!checking,keyboardType:TextInputType.url,autocorrect:false,
+        decoration:const InputDecoration(labelText:'内网地址',hintText:'http://192.168.1.102:8001',prefixIcon:Icon(Icons.wifi))),
       const Divider(height:18),
-      TextField(controller:token,onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,
-        enabled:!busy&&!checking&&pending==null&&activeMusic==0&&!submittingMusic,obscureText:true,autocorrect:false,enableSuggestions:false,
-        decoration:const InputDecoration(labelText:'API Key（可选）',prefixIcon:Icon(Icons.key_outlined))),
+      TextField(controller:remoteAddress,onChanged:connectionEdited,onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,
+        enabled:!taskActive&&!checking,keyboardType:TextInputType.url,autocorrect:false,
+        decoration:const InputDecoration(labelText:'外网地址',hintText:'https://39.174.168.96:8443',prefixIcon:Icon(Icons.public))),
+      const Divider(height:18),
+      TextField(controller:token,onChanged:connectionEdited,onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,
+        enabled:!taskActive&&!checking,obscureText:true,autocorrect:false,enableSuggestions:false,
+        decoration:const InputDecoration(labelText:'API Key',prefixIcon:Icon(Icons.key_outlined))),
       const SizedBox(height:12),
-      SizedBox(width:double.infinity,child:FilledButton(onPressed:busy||checking||pending!=null||activeMusic>0||submittingMusic?null:check,child:Text(checking?'连接中…':'测试连接并保存'))),
-      if(connection.isNotEmpty)Padding(padding:const EdgeInsets.only(top:8),child:Text(connection,style:TextStyle(color:muted,fontSize:13))),
+      SizedBox(width:double.infinity,child:FilledButton(onPressed:taskActive||checking||probing?null:check,child:Text(checking?'连接中…':'连接并保存'))),
+      if(connection.isNotEmpty)Padding(padding:const EdgeInsets.only(top:8),child:Text(connection,style:TextStyle(color:muted,fontSize:12))),
     ])),
     const SizedBox(height:20),
     Text('开发管理',style:TextStyle(fontSize:13,fontWeight:FontWeight.w600,color:muted)),
@@ -870,7 +949,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     panel(Column(children:[
       ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.tune_rounded,color:purple),
         title:const Text('引擎管理',style:TextStyle(fontWeight:FontWeight.w600)),
-        subtitle:const Text('音乐、歌词模型及运行参数'),
+        subtitle:const Text('仅限可信内网 · 音乐、歌词模型及运行参数'),
         trailing:openingEngine?const SizedBox(width:20,height:20,child:CircularProgressIndicator(strokeWidth:2)):const Icon(Icons.chevron_right),
         onTap:openingEngine?null:modelSettings),
       const Divider(height:1),
@@ -884,12 +963,12 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         }),
     ])),
     const SizedBox(height:20),
-    Text('手机和电脑接入同一局域网。公网连接必须使用 HTTPS。',style:TextStyle(color:subtle,fontSize:12,height:1.5)),
+    Text('已配置的 MUSE HTTPS 服务会自动选择内网或外网连接。仅配置内网 HTTP 时，请在可信 Wi-Fi 下使用。',style:TextStyle(color:subtle,fontSize:12,height:1.5)),
     const SizedBox(height:20),
     Center(child:Text('MUSE · 开发测试版',style:TextStyle(color:subtle,fontSize:12))),
   ]);
   @override Widget build(BuildContext context)=>Scaffold(
-    appBar:AppBar(backgroundColor:pageBg,surfaceTintColor:Colors.transparent,toolbarHeight:54,leading:showingSettings?IconButton(tooltip:'返回',onPressed:()=>setState(()=>showingSettings=false),icon:const Icon(Icons.arrow_back_ios_new)):null,title:Row(children:[Container(width:34,height:34,decoration:BoxDecoration(color:purple,borderRadius:BorderRadius.circular(10)),child:Icon(Icons.graphic_eq,color:Colors.white,size:22)),SizedBox(width:9),Text('MUSE',style:TextStyle(fontSize:23,fontWeight:FontWeight.w700,color:heading))]),
+    appBar:AppBar(backgroundColor:pageBg,surfaceTintColor:Colors.transparent,toolbarHeight:54,leading:showingSettings?IconButton(tooltip:'返回',onPressed:closeSettings,icon:const Icon(Icons.arrow_back_ios_new)):null,title:Row(children:[Container(width:34,height:34,decoration:BoxDecoration(color:purple,borderRadius:BorderRadius.circular(10)),child:Icon(Icons.graphic_eq,color:Colors.white,size:22)),SizedBox(width:9),Text('MUSE',style:TextStyle(fontSize:23,fontWeight:FontWeight.w700,color:heading))]),
       actions:[if(keyboardOpen)IconButton(tooltip:'收起键盘',onPressed:()=>FocusManager.instance.primaryFocus?.unfocus(),icon:Icon(Icons.keyboard_hide_outlined,color:accent)),if(developmentSettings&&!showingSettings)IconButton(tooltip:'设置',onPressed:openSettings,icon:Icon(Icons.settings_outlined,color:accent))]),
     body:SafeArea(child:GestureDetector(behavior:HitTestBehavior.translucent,onTap:()=>FocusManager.instance.primaryFocus?.unfocus(),child:Column(children:[
       Expanded(child:showingSettings?settingsPage():IndexedStack(index:tab,children:[createPage(),worksPage(),lyricsPage()])),
@@ -909,7 +988,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                 SizedBox(height:3),Text(entry.value.$2,style:TextStyle(fontSize:11,fontWeight:tab==entry.key?FontWeight.w600:FontWeight.w400,color:tab==entry.key?accent:subtle))
               ])))))
         ]))))); 
-  @override void dispose(){ WidgetsBinding.instance.removeObserver(this); draftTimer?.cancel(); author.dispose();lyricTopic.dispose();lyricCustom.dispose();lyricOutput.dispose(); indexSub?.cancel(); durationSaveSub?.cancel(); currentTrack.dispose(); player.dispose(); search.dispose(); adminKey.dispose(); songName.dispose(); prompt.dispose();lyrics.dispose();custom.dispose();address.dispose();token.dispose();super.dispose(); }
+  @override void dispose(){ WidgetsBinding.instance.removeObserver(this); connectionTimer?.cancel(); remoteAddress.dispose(); draftTimer?.cancel(); author.dispose();lyricTopic.dispose();lyricCustom.dispose();lyricOutput.dispose(); indexSub?.cancel(); durationSaveSub?.cancel(); currentTrack.dispose(); player.dispose(); search.dispose(); adminKey.dispose(); songName.dispose(); prompt.dispose();lyrics.dispose();custom.dispose();address.dispose();token.dispose();super.dispose(); }
 }
 
 class MuseWave extends StatefulWidget {
