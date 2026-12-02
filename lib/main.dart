@@ -164,16 +164,22 @@ class _StudioState extends State<Studio> {
       final item = entry.value;
       final url = item['file'];
       if (url is! String || url.isEmpty) continue;
-      final name = 'task_${safeId}_${entry.key}.mp3';
-      final file = File('${folder.path}/$name');
-      if (works.any((w)=>w['file']==name) && await file.exists() && await file.length()>0) { saved++; continue; }
+      final stem = 'task_${safeId}_${entry.key}';
+      final existing = works.where((w)=>w['file']=='$stem.wav' || w['file']=='$stem.mp3').firstOrNull;
+      if (existing != null) {
+        final previous = File('${folder.path}/${existing['file']}');
+        if (await previous.exists() && await previous.length()>0) { saved++; continue; }
+      }
       final bytes = await a.download(url);
+      final ext = AceApi.audioExtension(bytes);
+      final name = '$stem.$ext';
+      final file = File('${folder.path}/$name');
       final tmp = File('${file.path}.part');
       await tmp.writeAsBytes(bytes,flush:true);
       await tmp.rename(file.path);
       if (!mounted) return;
       final metas = item['metas'];
-      works.removeWhere((w)=>w['file']==name);
+      works.removeWhere((w)=>w['file']=='$stem.wav' || w['file']=='$stem.mp3');
       works.insert(0,{'name':description.characters.take(20).toString(),'file':name,
         'lyrics':item['lyrics'] ?? payload['lyrics'],'style':payload['prompt'],
         'duration':metas is Map ? (metas['duration'] ?? payload['audio_duration']) : payload['audio_duration']});
@@ -181,6 +187,7 @@ class _StudioState extends State<Studio> {
       saved++;
     }
     if (saved == 0) throw const FormatException('服务器没有返回可保存的音频');
+    await persist();
     await clearPending();
     if (mounted) setState(() { status = '创作任务完成'; tab = 1; });
   }
@@ -217,7 +224,8 @@ class _StudioState extends State<Studio> {
       final origin = box == null ? null : box.localToGlobal(Offset.zero) & box.size;
       if (action == 'share') {
         final f = await localFile(w);
-        await Share.shareXFiles([XFile(f.path, mimeType: 'audio/mpeg', name: '${w['name']}.mp3')],
+        final ext = f.path.toLowerCase().endsWith('.wav') ? 'wav' : 'mp3';
+        await Share.shareXFiles([XFile(f.path, mimeType: ext == 'wav' ? 'audio/wav' : 'audio/mpeg', name: '${w['name']}.$ext')],
           subject: w['name'].toString(), sharePositionOrigin: origin);
       } else if (action == 'lyrics') {
         final dir = await getTemporaryDirectory();
