@@ -655,8 +655,7 @@ class _StudioState extends State<Studio> {
         return SafeArea(child:Padding(padding:const EdgeInsets.all(22),child:Column(children:[
           Text(item['name'].toString(),textAlign:TextAlign.center,style:TextStyle(fontSize:28,fontWeight:FontWeight.bold,color:heading)),
           const SizedBox(height:14),
-          Expanded(child:SingleChildScrollView(key:ValueKey(item['file']),child:Text(plain.isEmpty?'纯音乐 · 无歌词':plain,
-            textAlign:TextAlign.center,style:TextStyle(fontSize:19,height:1.9,color:muted)))),
+          Expanded(child:plain.isEmpty?Center(child:Column(mainAxisSize:MainAxisSize.min,children:[Container(width:176,height:176,decoration:BoxDecoration(shape:BoxShape.circle,color:tint),child:Center(child:Icon(Icons.graphic_eq,size:76,color:accent))),const SizedBox(height:18),Text('纯音乐',style:TextStyle(color:muted))])):SingleChildScrollView(key:ValueKey(item['file']),child:Padding(padding:const EdgeInsets.symmetric(vertical:16,horizontal:4),child:Text(plain,textAlign:TextAlign.center,style:TextStyle(fontSize:19,height:1.9,color:muted))))),
           StreamBuilder<Duration>(stream:player.positionStream,builder:(c,s){
             final total=player.duration??Duration.zero;
             final pos=s.data??Duration.zero;
@@ -702,6 +701,7 @@ class _StudioState extends State<Studio> {
       enabled: !busy, style: TextStyle(fontSize: 14, height: 1.45, color: ink),
       decoration: InputDecoration(hintText: hint, hintStyle: TextStyle(color: subtle,fontSize: 14),
         contentPadding: EdgeInsets.all(14), counterStyle: TextStyle(color: subtle,fontSize: 11)));
+  bool get keyboardOpen=>MediaQuery.viewInsetsOf(context).bottom>0;
   Widget createPage() => Column(children: [
     Expanded(child: ListView(keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,padding: const EdgeInsets.fromLTRB(20,8,20,8),children: [
       Row(children:[Expanded(child:Text('让灵感成为音乐', style: TextStyle(fontSize: 25,fontWeight: FontWeight.w700,color: ink))),TextButton(onPressed:busy||pending!=null?null:newDraft,child:Text('新建'))]),
@@ -719,20 +719,20 @@ class _StudioState extends State<Studio> {
       if(!instrumental) ...[
         const SizedBox(height: 6), title('歌词'), const SizedBox(height:6),
         field(lyrics,'输入歌词，或点击下方按钮让 AI 创作',lines:5),
-        Row(mainAxisAlignment:MainAxisAlignment.end,children:[
+        ValueListenableBuilder<TextEditingValue>(valueListenable:lyrics,builder:(c,v,_)=>Wrap(alignment:WrapAlignment.end,spacing:2,children:[
           if(previousLyrics!=null) TextButton(onPressed:busy?null:(){setState((){final old=lyrics.text;lyrics.text=previousLyrics!;previousLyrics=old;});},child:const Text('撤销替换')),
           TextButton(onPressed:busy?null:editLyrics,child:const Text('全屏编辑')),
-          TextButton(onPressed:busy?null:(){setState((){previousLyrics=lyrics.text;lyrics.clear();});},child:const Text('清空歌词'))
-        ]),
+          if(v.text.isNotEmpty)TextButton(onPressed:busy?null:(){setState((){previousLyrics=lyrics.text;lyrics.clear();});},child:const Text('清空歌词'))
+        ])),
         ValueListenableBuilder<TextEditingValue>(valueListenable:lyrics,builder:(c,v,_)=>SizedBox(width:double.infinity,child:FilledButton.icon(
           onPressed:busy||pending!=null?null:generateLyrics,icon:Icon(v.text.trim().isEmpty?Icons.auto_awesome:Icons.refresh),
           label:Text(writingLyrics?'正在生成歌词…':v.text.trim().isEmpty?'AI 生成歌词':'重新生成歌词')))),
         const SizedBox(height:12),
       ],
-      title('音乐风格'), const SizedBox(height:6),
+      Row(children:[title('音乐风格'),const Spacer(),Text('可多选',style:TextStyle(fontSize:12,color:subtle))]), const SizedBox(height:6),
       LayoutBuilder(builder:(context, constraints) => Wrap(spacing:8,runSpacing:8,
         children:styles.map((v)=>SizedBox(
-          width:(constraints.maxWidth-24)/4,
+          width:(constraints.maxWidth-(constraints.maxWidth<310?16:24))/(constraints.maxWidth<310?3:4),
           child:choice(v,selectedStyles.contains(v),busy?null:()=>setState(()=>toggleStyle(v))))).toList())),
       if(selectedStyles.contains('自定义')) ...[const SizedBox(height:8),field(custom,'输入音乐风格',lines:1)],
       const SizedBox(height:12),
@@ -751,7 +751,7 @@ class _StudioState extends State<Studio> {
         ])))],
       ]),
     ])),
-    Padding(padding:const EdgeInsets.fromLTRB(20,6,20,10),child:Column(mainAxisSize:MainAxisSize.min,children:[
+    if(!keyboardOpen)Padding(padding:const EdgeInsets.fromLTRB(20,6,20,10),child:Column(mainAxisSize:MainAxisSize.min,children:[
       DecoratedBox(decoration:BoxDecoration(borderRadius:BorderRadius.circular(16),
         gradient:LinearGradient(colors:busy?[const Color(0xffb49bdb),const Color(0xff9b83bd)]:[const Color(0xff9b6de3),const Color(0xff6331b4)])),
         child:Material(color:Colors.transparent,borderRadius:BorderRadius.circular(16),
@@ -760,32 +760,34 @@ class _StudioState extends State<Studio> {
               const Icon(Icons.auto_awesome,color:Colors.white,size:19),const SizedBox(width:8),
               Text(writingLyrics?'正在创作歌词…':submittingMusic?'正在提交…':busy?'正在创作…':'生成${duration<60?"$duration秒":"${duration~/60}分钟"}${instrumental?"纯音乐":"歌曲"}',style:const TextStyle(color:Colors.white,fontSize:16,fontWeight:FontWeight.w600))
             ]))))),
-      if(busy) Padding(padding:EdgeInsets.only(top:8),child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[MuseWave(),SizedBox(width:12),Text(writingLyrics?'AI 正在写词':'正在创作',style:TextStyle(color:accent))])),
-      if(pending!=null) Row(mainAxisAlignment:MainAxisAlignment.center,children:[TextButton(onPressed:showTask,child:const Text('查看创作任务')),TextButton(onPressed:cancelling?null:cancelPending,child:Text(cancelling?'正在取消…':'取消创作'))]),
-      if(pending!=null&&!busy)TextButton(onPressed:resumePending,child:const Text('继续获取歌词')),
-      if(pending!=null&&!busy)TextButton(onPressed:discardMissing,child:const Text('清除失效任务记录')),
-      if(musicJobs.isNotEmpty)TextButton.icon(onPressed:showTaskCenter,icon:const Icon(Icons.list_alt),label:Text('创作任务 ($activeMusic)')),
-      if(status.isNotEmpty) Padding(padding:const EdgeInsets.only(top:6),child:InkWell(onTap:()=>showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('任务信息'),content:SingleChildScrollView(child:SelectableText(status)),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('关闭'))])),child:Text(status,textAlign:TextAlign.center,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12)))),
+      if(pending!=null||activeMusic>0) Padding(padding:const EdgeInsets.only(top:8),child:Material(color:Colors.white,borderRadius:BorderRadius.circular(14),child:InkWell(
+        borderRadius:BorderRadius.circular(14),onTap:showTaskCenter,child:Padding(padding:const EdgeInsets.symmetric(horizontal:12,vertical:8),child:Row(children:[
+          const MuseWave(),const SizedBox(width:10),Expanded(child:Text(pending!=null?(status.isEmpty?'歌词任务进行中':status):'$activeMusic 个音乐任务进行中',maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:13,color:muted))),
+          const Icon(Icons.chevron_right,color:purple,size:20)
+        ]))))),
+      if(pending!=null&&!busy) Wrap(alignment:WrapAlignment.center,children:[
+        TextButton(onPressed:resumePending,child:const Text('继续获取歌词')),
+        TextButton(onPressed:discardMissing,child:const Text('清除失效记录'))
+      ]),
+      if(pending==null&&status.isNotEmpty) Padding(padding:const EdgeInsets.only(top:6),child:InkWell(onTap:()=>showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('任务信息'),content:SingleChildScrollView(child:SelectableText(status)),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('关闭'))])),child:Text(status,textAlign:TextAlign.center,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12)))),
     ])),
   ]);
-  Widget worksPage() => ListView(padding:const EdgeInsets.all(20),children:[
-    Text('我的作品',style:TextStyle(fontSize:27,fontWeight:FontWeight.bold,color:ink)),
+  String workDuration(Map<String,dynamic> w){final n=w['duration'];return n is num&&n.isFinite&&n>=0?clock(Duration(seconds:n.round())):'—';}
+  bool isInstrumentalWork(Map<String,dynamic> w){final t=(w['lyrics']??'').toString().trim().toLowerCase();return t.isEmpty||t=='[instrumental]'||t=='[inst]';}
+  Widget worksPage() => ListView(keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,padding:const EdgeInsets.all(20),children:[
+    Row(children:[Expanded(child:Text('我的作品',style:TextStyle(fontSize:27,fontWeight:FontWeight.bold,color:ink))),Text('${works.length} 首',style:TextStyle(color:muted,fontSize:13))]),
     const SizedBox(height:16),
-    TextField(controller:search,decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'搜索歌曲名称')),
+    TextField(controller:search,textInputAction:TextInputAction.search,onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),decoration:InputDecoration(prefixIcon:const Icon(Icons.search),hintText:'搜索歌曲名称',suffixIcon:search.text.isEmpty?null:IconButton(tooltip:'清除搜索',onPressed:search.clear,icon:const Icon(Icons.close)))),
     const SizedBox(height:12),
-    if(works.isEmpty) panel(const Text('还没有作品，去创作第一首音乐吧。')),
+    if(works.isEmpty) panel(Padding(padding:const EdgeInsets.symmetric(vertical:24),child:Column(children:[Icon(Icons.library_music_outlined,size:44,color:muted),const SizedBox(height:12),const Text('还没有作品'),const SizedBox(height:8),TextButton(onPressed:()=>setState(()=>tab=0),child:const Text('创作第一首音乐'))]))),
+    if(works.isNotEmpty&&!works.any((w)=>w['name'].toString().toLowerCase().contains(search.text.trim().toLowerCase())))panel(const Padding(padding:EdgeInsets.all(12),child:Text('没有找到匹配的作品'))),
     for(final w in works.where((w)=>w['name'].toString().toLowerCase().contains(search.text.trim().toLowerCase()))) Padding(padding:const EdgeInsets.only(bottom:10),child:panel(Row(children:[
       Container(width:48,height:48,decoration:BoxDecoration(color:tint,borderRadius:BorderRadius.circular(12)),child:Icon(Icons.music_note,color:accent)),
-      const SizedBox(width:12),Expanded(child:InkWell(onTap:()=>showPlayer(w),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(w['name'].toString(),maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontWeight:FontWeight.w600)),Text('AI 生成 · ${w['duration']} 秒')]))),
+      const SizedBox(width:12),Expanded(child:InkWell(onTap:()=>showPlayer(w),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(w['name'].toString(),maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontWeight:FontWeight.w600)),Text('${isInstrumentalWork(w)?'纯音乐':'歌曲'} · ${workDuration(w)}',style:TextStyle(fontSize:12,color:muted))]))),
       StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,s)=>IconButton(onPressed:()=>play(w),icon:Icon(playing==w['file'] && s.data?.playing==true && s.data?.processingState!=ProcessingState.completed?Icons.pause_circle:Icons.play_circle,color:accent,size:32))),
       Builder(builder:(anchor)=>PopupMenuButton<String>(onSelected:(a)=>action(a,w,anchor),itemBuilder:(c)=>const [
         PopupMenuItem(value:'detail',child:Text('播放与歌词')),PopupMenuItem(value:'recreate',child:Text('再次创作')),PopupMenuItem(value:'share',child:Text('分享 / 导出音频')),PopupMenuItem(value:'lyrics',child:Text('导出歌词')),PopupMenuItem(value:'rename',child:Text('重命名')),PopupMenuItem(value:'delete',child:Text('删除作品'))])),
     ]))),
-    if(playing!=null) StreamBuilder<Duration>(stream:player.positionStream,builder:(c,s){
-      final total=player.duration?.inMilliseconds??0;
-      final pos=(s.data?.inMilliseconds??0).clamp(0,total).toDouble();
-      return panel(Slider(value:pos,max:total>0?total.toDouble():1,onChanged:total>0?(v)=>player.seek(Duration(milliseconds:v.toInt())):null));
-    }),
   ]);
   Widget settingsPage()=>ListView(keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,padding:const EdgeInsets.all(20),children:[
     Text('我的',style:TextStyle(fontSize:27,fontWeight:FontWeight.bold,color:ink)),
@@ -833,13 +835,13 @@ class _StudioState extends State<Studio> {
       actions:[IconButton(tooltip:'创作任务',onPressed:showTaskCenter,icon:Icon(Icons.list_alt,color:accent)),if(MediaQuery.viewInsetsOf(context).bottom>0) IconButton(tooltip:'收起键盘',onPressed:()=>FocusManager.instance.primaryFocus?.unfocus(),icon:Icon(Icons.keyboard_hide_outlined,color:accent)),IconButton(onPressed:(){ FocusManager.instance.primaryFocus?.unfocus(); setState(()=>tab=2); },icon:Icon(Icons.settings_outlined,color:accent))]),
     body:SafeArea(child:GestureDetector(behavior:HitTestBehavior.translucent,onTap:()=>FocusManager.instance.primaryFocus?.unfocus(),child:Column(children:[
       Expanded(child:IndexedStack(index:tab,children:[createPage(),worksPage(),settingsPage()])),
-      if((pending!=null||activeMusic>0) && tab!=0) InkWell(onTap:showTaskCenter,child:Padding(padding:EdgeInsets.symmetric(horizontal:20,vertical:6),child:Row(children:[MuseWave(),SizedBox(width:8),Expanded(child:Text(activeMusic>0?'$activeMusic 个音乐任务进行中':status,maxLines:1,overflow:TextOverflow.ellipsis)),Icon(Icons.chevron_right,color:accent)]))),
-      if(playing!=null && works.any((w)=>w['file']==playing)) Padding(padding:const EdgeInsets.fromLTRB(16,4,16,4),child:panel(Row(children:[
+      if(!keyboardOpen&&(pending!=null||activeMusic>0) && tab!=0) InkWell(onTap:showTaskCenter,child:Padding(padding:EdgeInsets.symmetric(horizontal:20,vertical:6),child:Row(children:[MuseWave(),SizedBox(width:8),Expanded(child:Text(activeMusic>0?'$activeMusic 个音乐任务进行中':status,maxLines:1,overflow:TextOverflow.ellipsis)),Icon(Icons.chevron_right,color:accent)]))),
+      if(!keyboardOpen&&playing!=null && works.any((w)=>w['file']==playing)) Padding(padding:const EdgeInsets.fromLTRB(16,4,16,4),child:panel(Row(children:[
         Expanded(child:InkWell(onTap:()=>showPlayer(works.firstWhere((w)=>w['file']==playing)),child:Row(children:[Icon(Icons.music_note,color:accent),SizedBox(width:8),Expanded(child:Text(works.firstWhere((w)=>w['file']==playing)['name'].toString(),maxLines:1,overflow:TextOverflow.ellipsis))]))),
         StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,s)=>IconButton(onPressed:()=>play(works.firstWhere((w)=>w['file']==playing)),icon:Icon(s.data?.playing==true && s.data?.processingState!=ProcessingState.completed?Icons.pause_circle:Icons.play_circle,color:accent)))
       ])))
     ]))),
-    bottomNavigationBar:SafeArea(top:false,child:Padding(padding:const EdgeInsets.fromLTRB(16,3,16,5),
+    bottomNavigationBar:keyboardOpen?null:SafeArea(top:false,child:Padding(padding:const EdgeInsets.fromLTRB(16,3,16,5),
       child:Material(color:panelBg,borderRadius:BorderRadius.circular(23),elevation:0,
         child:Row(children:[
           for(final entry in [(Icons.auto_awesome_outlined,'创作'),(Icons.library_music_outlined,'作品'),(Icons.person_outline,'我的')].asMap().entries)
