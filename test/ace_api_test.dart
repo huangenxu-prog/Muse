@@ -1,0 +1,50 @@
+import 'dart:convert';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:muse/ace_api.dart';
+
+void main() {
+  test('HTTP is restricted to local addresses', () {
+    expect(() => AceApi('http://example.com:8001'), throwsFormatException);
+    expect(() => AceApi('http://192.168.1.10:8001').close(), returnsNormally);
+  });
+  test('instrumental and manual lyrics payload', () {
+    final p = AceApi.payload(prompt:'piano', lyrics:'hello', instrumental:true,
+      autoLyrics:true, duration:30, voice:'自动', style:'古典');
+    expect(p['lyrics'], '[Instrumental]');
+    expect(p['thinking'], false);
+    expect(p['audio_duration'], 30);
+    expect(p.containsKey('sample_query'), false);
+  });
+  test('submit, poll, download with bearer auth', () async {
+    var count = 0;
+    final api = AceApi('http://192.168.1.10:8001',key:'local-test',client:MockClient((r) async {
+      expect(r.headers['authorization'], 'Bearer local-test');
+      switch(r.url.path) {
+        case '/health': return http.Response('{"status":"ok"}',200);
+        case '/release_task': return http.Response('{"code":200,"data":{"task_id":"t"}}',200);
+        case '/query_result':
+          expect(jsonDecode(r.body)['task_id_list'], ['t']);
+          count++;
+          return http.Response(jsonEncode({'code':200,'data':[{'status': count==1?0:1,'result':jsonEncode([{'file':'/v1/audio?path=x','lyrics':'test'}])}]}),200);
+        case '/v1/audio': return http.Response.bytes([1,2,3],200);
+        default: return http.Response('not found',404);
+      }
+    }));
+    addTearDown(api.close);
+    await api.health();
+    final id=await api.submit({'prompt':'test'});
+    expect(id,'t');
+    expect(await api.query(id),isNull);
+    final result=await api.query(id);
+    expect(await api.download(result!.first['file'] as String),[1,2,3]);
+    await expectLater(api.download('https://example.com/v1/audio?path=x'),throwsFormatException);
+  });
+  test('failed generation surfaces error', () async {
+    final api = AceApi('http://192.168.1.10:8001',client:MockClient((_) async =>
+      http.Response('{"code":200,"data":[{"status":2,"result":"failed"}]}',200)));
+    addTearDown(api.close);
+    await expectLater(api.query('t'),throwsException);
+  });
+}
