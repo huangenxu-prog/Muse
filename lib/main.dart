@@ -56,6 +56,13 @@ class _StudioState extends State<Studio> {
   final player = AudioPlayer();
   SharedPreferences? prefs;
   Map<String,dynamic>? pending;
+  List<Map<String,dynamic>> musicJobs=[];
+  final monitoring=<Map<String,dynamic>>{};
+  final cancellingMusic=<Map<String,dynamic>>{};
+  bool submittingMusic=false, taskCenterOpen=false;
+  Future<void> jobWrites=Future<void>.value();
+  bool isTerminal(Map<String,dynamic> j)=>['succeeded','failed','cancelled','discarded'].contains(j['phase']);
+  int get activeMusic=>musicJobs.where((j)=>!isTerminal(j)).length;
   bool ready = false, cancelling = false, taskViewOpen=false;
   final adminKey = TextEditingController();
   List<Map<String,dynamic>> works = [];
@@ -160,8 +167,10 @@ class _StudioState extends State<Studio> {
       if (!mounted) return;
       final saved = p.getString('pending_task');
       final job = saved == null ? null : Map<String,dynamic>.from(jsonDecode(saved) as Map);
+      final records=(jsonDecode(p.getString('music_jobs')??'[]') as List).map((v)=>Map<String,dynamic>.from(v as Map)).toList();
+      if(job!=null && job['kind']!='lyrics' && !records.any((v)=>v['id']==job['id']))records.insert(0,job);
       setState(() {
-        prefs=p; works=list; address.text=p.getString('server')??''; token.text=key; adminKey.text=admin; pending=job;
+        prefs=p; works=list; address.text=p.getString('server')??''; token.text=key; adminKey.text=admin; pending=job?['kind']=='lyrics'?job:null; musicJobs=records;
         try { final d=p.getString('draft'); if(d!=null) applyDraft(Map<String,dynamic>.from(jsonDecode(d) as Map)); } catch(_) {}
         ready=true;
       });
@@ -171,7 +180,11 @@ class _StudioState extends State<Studio> {
         final old=works.where((w)=>w['file']==p.getString('last_playing')).firstOrNull;
         if(old!=null && mounted)await loadQueue(old,position:Duration(milliseconds:p.getInt('last_position')??0));
       }catch(_){}
-      if (job != null && mounted) await resumePending();
+      if(job!=null && job['kind']!='lyrics'){await saveMusicJobs();await p.remove('pending_task');}
+      if(mounted){
+        for(final j in musicJobs.where((j)=>!isTerminal(j)).toList()){unawaited(monitorMusic(j));}
+        if(pending!=null)unawaited(resumePending());
+      }
     } catch (e) { if (mounted) { setState(() => ready = true); notify('读取设置失败：$e'); } }
   }
   void notify(String text) {
@@ -195,17 +208,41 @@ class _StudioState extends State<Studio> {
     finally { a?.close(); if (mounted) setState(() => checking = false); }
   }
   String newRequestId()=>List.generate(24,(_)=>math.Random.secure().nextInt(256).toRadixString(16).padLeft(2,'0')).join();
+  Future<void> saveMusicJobs(){
+    final snapshot=jsonEncode(musicJobs);
+    final next=jobWrites.catchError((Object _){}).then((_)async{
+      final p=prefs??await SharedPreferences.getInstance();
+      if(!await p.setString('music_jobs',snapshot))throw Exception('无法保存音乐任务记录');
+    });
+    jobWrites=next;return next;
+  }
+  void updateJob(Map<String,dynamic> j,String message,{String? phase}){
+    if(phase!=null)j['phase']=phase;
+    j['message']=message;
+    if(j['kind']=='lyrics')status=message;
+    if(mounted)setState((){});
+  }
+  Future<void> finishJob(Map<String,dynamic> j,String phase,String message)async{
+    updateJob(j,message,phase:phase);
+    if(j['kind']=='lyrics'){await clearPending();}
+    else{await saveMusicJobs();}
+  }
   Future<void> savePending(Map<String,dynamic> job) async{
+    if(job['kind']!='lyrics'){
+      if(!musicJobs.contains(job))musicJobs.insert(0,job);
+      await saveMusicJobs();return;
+    }
     final p=prefs??await SharedPreferences.getInstance();
     if(!await p.setString('pending_task',jsonEncode(job)))throw Exception('无法保存任务');
     pending=job;
   }
   Future<void> submitIntent(AceApi a,Map<String,dynamic> job) async{
     if(job['submitted']!=false)return;
+    if(!await a.supportsGateway())throw const FormatException('请更新电脑端 MUSE 服务后再提交');
     final body=Map<String,dynamic>.from(job['payload'] as Map)..['client_request_id']=job['id'];
     final id=job['kind']=='lyrics'?await a.submitLyrics(body):await a.submit(body);
-    // Legacy API may return a different id. New gateway returns the idempotency id.
-    job['id']=id;job['submitted']=true;
+    if(id!=job['id'])throw const FormatException('服务端任务编号不一致，请检查网关版本');
+    job['submitted']=true;
     await savePending(job);
     if(mounted)setState((){});
   }
@@ -239,33 +276,42 @@ class _StudioState extends State<Studio> {
   }
   Future<void> generate() async {
     FocusManager.instance.primaryFocus?.unfocus();
-    if (busy || !ready) return;
-    if (pending != null) { await resumePending(); return; }
+    if (busy || submittingMusic || !ready) return;
+    if (activeMusic>=5) {notify('最多保留5个进行中的音乐任务，请先完成或取消已有任务');return;}
     if (prompt.text.trim().isEmpty) { notify('请输入音乐描述'); return; }
-    if (!instrumental && lyrics.text.trim().isEmpty) { notify('请输入歌词，或先点击 AI 创作'); return; }
+    if (!instrumental && lyrics.text.trim().isEmpty) { notify('请输入歌词，或先点击 AI 生成歌词'); return; }
     if (address.text.trim().isEmpty) { setState(() => tab = 2); notify('请先设置服务器'); return; }
     if (selectedStyles.contains('自定义') && custom.text.trim().isEmpty) { notify('请输入自定义风格'); return; }
-    AceApi? a;
-    setState(() { busy = true; status = '正在提交创作任务…'; });
+    setState(()=>submittingMusic=true);
     try {
-      a = api();
-      final description = prompt.text.trim();
-      final payload = AceApi.payload(prompt: description, lyrics: lyrics.text,
-        instrumental: instrumental, duration: duration,
-        voice: {'自动':'自动','男声':'male vocals','女声':'female vocals','男女合唱':'male and female duet'}[voice]!,
-        style:resolvedStyle);
-      final p = prefs ?? await SharedPreferences.getInstance();
-      await p.setString('server', address.text.trim());
-      await storage.write(key: 'api_key', value: token.text.trim());
-      final job = <String,dynamic>{'id':newRequestId(),'submitted':false,'server':address.text.trim(),
-        'created':DateTime.now().toIso8601String(),'description':description,'name':songName.text.trim().isEmpty ? description.characters.take(20).toString() : songName.text.trim(),'payload':payload,'draft':draft()};
-      await savePending(job);await submitIntent(a,job);
-      if (!mounted) return;
-      setState((){}); unawaited(showTask());
+      final description=prompt.text.trim();
+      final payload=AceApi.payload(prompt:description,lyrics:lyrics.text,instrumental:instrumental,duration:duration,
+        voice:{'自动':'自动','男声':'male vocals','女声':'female vocals','男女合唱':'male and female duet'}[voice]!,style:resolvedStyle);
+      final job=<String,dynamic>{'id':newRequestId(),'submitted':false,'server':address.text.trim(),'kind':'music',
+        'created':DateTime.now().toIso8601String(),'description':description,'name':songName.text.trim().isEmpty?description.characters.take(20).toString():songName.text.trim(),
+        'payload':payload,'draft':draft(),'phase':'submitting','message':'正在提交任务…'};
+      final p=prefs??await SharedPreferences.getInstance();
+      await p.setString('server',address.text.trim());await storage.write(key:'api_key',value:token.text.trim());
+      await savePending(job);
+      if(!mounted)return;
+      setState((){});
+      unawaited(monitorMusic(job));
+      unawaited(showTask(job));
+    }catch(e){notify('无法保存创作任务：$e');}
+    finally{if(mounted)setState(()=>submittingMusic=false);}
+  }
+  Future<void> monitorMusic(Map<String,dynamic> job)async{
+    if(!mounted||isTerminal(job)||!monitoring.add(job))return;
+    AceApi? a;
+    try{
+      a=AceApi(job['server'] as String,key:token.text.trim());
+      updateJob(job,'正在连接服务器…');
+      await submitIntent(a,job);
       await collect(a,job);
-    } catch(e) {
-      if (mounted) setState(() => status = pending == null ? '提交失败：$e' : '任务已保留，可继续获取：$e');
-    } finally { a?.close(); if(mounted) setState(() => busy = false); }
+    }catch(e){
+      if(!isTerminal(job))updateJob(job,'任务已保留，点击继续获取：$e',phase:'retry');
+      try{await saveMusicJobs();}catch(_){}
+    }finally{a?.close();monitoring.remove(job);if(mounted)setState((){});}
   }
   Future<void> resumePending() async {
     final job = pending;
@@ -290,7 +336,7 @@ class _StudioState extends State<Studio> {
     final description = job['description'] as String;
     final payload = Map<String,dynamic>.from(job['payload'] as Map);
     final isLyrics=job['kind']=='lyrics';
-    setState(() => status = isLyrics?'正在排队或生成歌词…':'正在排队或生成音乐…');
+    updateJob(job,isLyrics?'正在排队或生成歌词…':'正在排队或生成音乐…',phase:'running');
     List<Map<String,dynamic>>? result;
     final deadline = DateTime.now().add(const Duration(minutes: 45));
     int failures = 0;
@@ -299,19 +345,17 @@ class _StudioState extends State<Studio> {
         result = await a.query(id);
         failures = 0;
         if (result != null) break;
-        if(mounted) setState(()=>status=a.taskState=='cancelling'?'正在停止服务器任务…':a.taskState=='queued'?'排队中 · 前方 ${a.ahead} 个任务':isLyrics?'正在生成歌词…':'正在生成音乐…');
+        if(mounted)updateJob(job,a.taskState=='cancelling'?'正在停止服务器任务…':a.taskState=='queued'?'排队中 · 前方 ${a.ahead} 个任务':isLyrics?'正在生成歌词…':'正在生成音乐…',phase:a.taskState=='queued'?'queued':a.taskState=='cancelling'?'cancelling':'running');
       } on AceTaskCancelled {
-        await clearPending();
-        if(mounted) setState(()=>status='任务已取消');
+        await finishJob(job,'cancelled','任务已取消');
         return;
       } on AceTaskFailed catch(e) {
-        await clearPending();
-        if (mounted) setState(() => status = '生成失败：$e');
+        await finishJob(job,'failed','生成失败：$e');
         return;
       } catch(e) {
         failures++;
         if (failures >= 3) rethrow;
-        if (mounted) setState(() => status = '连接暂时中断，正在重试…');
+        if (mounted) updateJob(job,'连接暂时中断，正在重试…');
       }
       await Future<void>.delayed(Duration(seconds:failures == 0 ? 3 : 8));
     }
@@ -323,7 +367,7 @@ class _StudioState extends State<Studio> {
       previousLyrics=lyrics.text;lyrics.text=value;await saveDraft();await clearPending();
       if(mounted)setState(()=>status='歌词已生成，可修改后生成音乐');return;
     }
-    setState(() => status = '正在保存作品…');
+    updateJob(job,'正在保存作品…',phase:'saving');
     final dir = await getApplicationDocumentsDirectory();
     final folder = Directory('${dir.path}/muse_works');
     await folder.create(recursive:true);
@@ -357,20 +401,22 @@ class _StudioState extends State<Studio> {
     }
     if (saved == 0) throw const FormatException('服务器没有返回可保存的音频');
     await persist();
-    await clearPending();
-    if (mounted) { setState(() { status = '创作任务完成'; }); notify('创作完成，前往作品收听'); }
+    await finishJob(job,'succeeded','创作任务完成');
+    if(mounted)notify('《${job['name']??description}》创作完成');
   }
-  Future<void> showTask() async {
-    if(taskViewOpen || !mounted || pending==null)return;
-    final job=pending!;
+  Future<void> showTask([Map<String,dynamic>? selected]) async {
+    final job=selected??pending??musicJobs.where((j)=>!isTerminal(j)).firstOrNull;
+    if(taskViewOpen || !mounted || job==null)return;
     final titleText=job['kind']=='lyrics'?'AI 歌词创作':(job['name']??job['description']).toString();
     final started=DateTime.tryParse(job['created']?.toString()??'')??DateTime.now();
     taskViewOpen=true;
     try {
       await showModalBottomSheet<void>(context:context,isScrollControlled:true,backgroundColor:pale,showDragHandle:true,builder:(ctx)=>SafeArea(
         child:StreamBuilder<int>(stream:Stream.periodic(const Duration(milliseconds:500),(v)=>v),builder:(c,s){
-          final active=pending==job;
-          final completed=!active && (status=='创作任务完成'||status.startsWith('歌词已生成'));
+          final lyricJob=job['kind']=='lyrics';
+          final active=lyricJob?pending==job:!isTerminal(job);
+          final message=lyricJob?status:job['message']?.toString()??'等待连接';
+          final completed=lyricJob?!active&&status.startsWith('歌词已生成'):job['phase']=='succeeded';
           final elapsed=DateTime.now().difference(started);
           return Padding(padding:const EdgeInsets.fromLTRB(26,10,26,28),child:Column(mainAxisSize:MainAxisSize.min,children:[
             Text(active?'正在创作':completed?'创作完成':'任务结束',style:const TextStyle(fontSize:24,fontWeight:FontWeight.bold,color:Color(0xff40236f))),
@@ -379,12 +425,12 @@ class _StudioState extends State<Studio> {
               alignment:Alignment.center,child:active?const MuseWave():Icon(completed?Icons.check_circle:Icons.info_outline,color:purple,size:72)),
             const SizedBox(height:28),
             Text(titleText,textAlign:TextAlign.center,style:const TextStyle(fontSize:20,fontWeight:FontWeight.w700,color:Color(0xff40236f))),
-            const SizedBox(height:10),Text(status,textAlign:TextAlign.center,maxLines:4,overflow:TextOverflow.ellipsis),
+            const SizedBox(height:10),Text(message,textAlign:TextAlign.center,maxLines:4,overflow:TextOverflow.ellipsis),
             if(active) ...[const SizedBox(height:8),Text('已用时 ${clock(elapsed)}',style:const TextStyle(color:purple))],
             const SizedBox(height:22),
             if(active) ...[
               SizedBox(width:double.infinity,child:FilledButton(onPressed:()=>Navigator.pop(ctx),child:const Text('后台创作'))),
-              SizedBox(width:double.infinity,child:OutlinedButton(onPressed:cancelling?null:cancelPending,child:Text(cancelling?'正在取消…':'取消创作'))),
+              SizedBox(width:double.infinity,child:OutlinedButton(onPressed:(lyricJob?cancelling:cancellingMusic.contains(job))?null:()=>lyricJob?cancelPending():cancelMusic(job),child:Text((lyricJob?cancelling:cancellingMusic.contains(job))?'正在取消…':'取消创作'))),
               const Text('返回其他页面不会停止服务器任务。',style:TextStyle(fontSize:12,color:Color(0xff9686aa)))
             ] else ...[
               if(completed&&job['kind']!='lyrics')SizedBox(width:double.infinity,child:FilledButton(onPressed:(){Navigator.pop(ctx);if(mounted)setState(()=>tab=1);},child:const Text('查看作品'))),
@@ -394,6 +440,49 @@ class _StudioState extends State<Studio> {
         })
       ));
     }finally{taskViewOpen=false;}
+  }
+  Future<void> cancelMusic(Map<String,dynamic> job)async{
+    if(isTerminal(job)||cancellingMusic.contains(job))return;
+    if(job['submitted']==false){notify('提交尚未确认，请先继续获取任务');return;}
+    if(job['phase']=='saving'){notify('音乐已完成，正在保存作品');return;}
+    final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('取消创作？'),content:Text('停止《${job['name']}》的服务器任务，不影响其他歌曲。'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('返回')),TextButton(onPressed:()=>Navigator.pop(c,true),child:const Text('取消创作'))]));
+    if(yes!=true||!mounted||isTerminal(job)||!cancellingMusic.add(job))return;
+    setState((){});AceApi? a;
+    try{
+      a=AceApi(job['server'] as String,key:token.text.trim());
+      final state=await a.cancel(job['id'] as String);
+      if(!isTerminal(job)){
+        if(state=='cancelled')await finishJob(job,'cancelled','服务器已确认取消');
+        else if(state=='cancelling')updateJob(job,'正在停止服务器任务…',phase:'cancelling');
+        if(!isTerminal(job)&&!monitoring.contains(job))unawaited(monitorMusic(job));
+      }
+    }catch(e){notify('无法确认取消：$e');}
+    finally{a?.close();cancellingMusic.remove(job);if(mounted)setState((){});}
+  }
+  Future<void> showTaskCenter() async{
+    if(taskCenterOpen||!mounted)return;taskCenterOpen=true;
+    try{
+      await showModalBottomSheet<void>(context:context,isScrollControlled:true,showDragHandle:true,builder:(ctx)=>SafeArea(child:SizedBox(
+        height:MediaQuery.sizeOf(ctx).height*.68,child:StreamBuilder<int>(stream:Stream.periodic(const Duration(milliseconds:500),(v)=>v),builder:(c,s){
+          return ListView(padding:const EdgeInsets.fromLTRB(18,4,18,24),children:[
+            Text('创作任务 · $activeMusic 个进行中',style:const TextStyle(fontSize:23,fontWeight:FontWeight.bold)),
+            const SizedBox(height:12),
+            if(pending!=null)ListTile(leading:const Icon(Icons.auto_awesome,color:purple),title:const Text('AI 歌词创作'),subtitle:Text(status),onTap:(){Navigator.pop(ctx);unawaited(showTask());}),
+            if(musicJobs.isEmpty&&pending==null)const Text('还没有创作任务'),
+            for(final j in musicJobs)Card(child:Padding(padding:const EdgeInsets.all(10),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              ListTile(contentPadding:EdgeInsets.zero,leading:Icon(isTerminal(j)?j['phase']=='succeeded'?Icons.check_circle:Icons.info_outline:Icons.music_note,color:purple),title:Text((j['name']??j['description']).toString()),subtitle:Text(j['message']?.toString()??'等待连接'),onTap:(){Navigator.pop(ctx);unawaited(showTask(j));}),
+              Wrap(spacing:8,children:[
+                if(!isTerminal(j)&&!monitoring.contains(j))TextButton(onPressed:()=>monitorMusic(j),child:const Text('继续获取')),
+                if(!isTerminal(j)&&j['submitted']!=false)TextButton(onPressed:cancellingMusic.contains(j)?null:()=>cancelMusic(j),child:const Text('取消')),
+                if(j['phase']=='failed'||j['phase']=='cancelled')TextButton(onPressed:busy?null:(){final d=j['draft'];if(d is Map){setState((){applyDraft(Map<String,dynamic>.from(d));tab=0;});Navigator.pop(ctx);unawaited(saveDraft());}},child:const Text('恢复草稿')),
+                if(isTerminal(j))TextButton(onPressed:()async{musicJobs.remove(j);await saveMusicJobs();if(mounted)setState((){});},child:const Text('清除记录')),
+                if(j['phase']=='succeeded')TextButton(onPressed:(){Navigator.pop(ctx);setState(()=>tab=1);},child:const Text('查看作品'))
+              ])
+            ])))
+          ]);
+        })
+      )));
+    }finally{taskCenterOpen=false;}
   }
   Future<void> cancelPending() async {
     final job=pending;
@@ -660,14 +749,16 @@ class _StudioState extends State<Studio> {
       DecoratedBox(decoration:BoxDecoration(borderRadius:BorderRadius.circular(16),
         gradient:LinearGradient(colors:busy?[const Color(0xffb49bdb),const Color(0xff9b83bd)]:[const Color(0xff9b6de3),const Color(0xff6331b4)])),
         child:Material(color:Colors.transparent,borderRadius:BorderRadius.circular(16),
-          child:InkWell(borderRadius:BorderRadius.circular(16),onTap:busy||!ready?null:generate,
+          child:InkWell(borderRadius:BorderRadius.circular(16),onTap:busy||submittingMusic||!ready?null:generate,
             child:SizedBox(height:50,child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[
               const Icon(Icons.auto_awesome,color:Colors.white,size:19),const SizedBox(width:8),
-              Text(writingLyrics?'正在创作歌词…':busy?'正在创作…':pending!=null?'继续获取作品':'生成${duration<60?"$duration秒":"${duration~/60}分钟"}${instrumental?"纯音乐":"歌曲"}',style:const TextStyle(color:Colors.white,fontSize:16,fontWeight:FontWeight.w600))
+              Text(writingLyrics?'正在创作歌词…':submittingMusic?'正在提交…':busy?'正在创作…':'生成${duration<60?"$duration秒":"${duration~/60}分钟"}${instrumental?"纯音乐":"歌曲"}',style:const TextStyle(color:Colors.white,fontSize:16,fontWeight:FontWeight.w600))
             ]))))),
       if(busy) Padding(padding:const EdgeInsets.only(top:8),child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[const MuseWave(),const SizedBox(width:12),Text(writingLyrics?'AI 正在写词':'正在创作',style:const TextStyle(color:purple))])),
       if(pending!=null) Row(mainAxisAlignment:MainAxisAlignment.center,children:[TextButton(onPressed:showTask,child:const Text('查看创作任务')),TextButton(onPressed:cancelling?null:cancelPending,child:Text(cancelling?'正在取消…':'取消创作'))]),
+      if(pending!=null&&!busy)TextButton(onPressed:resumePending,child:const Text('继续获取歌词')),
       if(pending!=null&&!busy)TextButton(onPressed:discardMissing,child:const Text('清除失效任务记录')),
+      if(musicJobs.isNotEmpty)TextButton.icon(onPressed:showTaskCenter,icon:const Icon(Icons.list_alt),label:Text('创作任务 ($activeMusic)')),
       if(status.isNotEmpty) Padding(padding:const EdgeInsets.only(top:6),child:InkWell(onTap:()=>showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('任务信息'),content:SingleChildScrollView(child:SelectableText(status)),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('关闭'))])),child:Text(status,textAlign:TextAlign.center,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12)))),
     ])),
   ]);
@@ -694,9 +785,9 @@ class _StudioState extends State<Studio> {
     const Text('我的',style:TextStyle(fontSize:27,fontWeight:FontWeight.bold,color:Color(0xff302044))),
     const SizedBox(height:16),panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
       title('服务器设置'),const SizedBox(height:12),
-      TextField(controller:address,onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,onSubmitted:(_)=>FocusManager.instance.primaryFocus?.unfocus(),enabled:!busy&&!checking&&pending==null,keyboardType:TextInputType.url,autocorrect:false,decoration:const InputDecoration(labelText:'服务器地址',hintText:'http://192.168.1.100:8001')),
-      const SizedBox(height:12),TextField(controller:token,onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,onSubmitted:(_)=>FocusManager.instance.primaryFocus?.unfocus(),enabled:!busy&&!checking&&pending==null,obscureText:true,decoration:const InputDecoration(labelText:'API Key（可选）')),
-      const SizedBox(height:12),FilledButton(onPressed:busy||checking||pending!=null?null:check,child:Text(checking?'连接中…':'测试连接并保存')),
+      TextField(controller:address,onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,onSubmitted:(_)=>FocusManager.instance.primaryFocus?.unfocus(),enabled:!busy&&!checking&&pending==null&&activeMusic==0&&!submittingMusic,keyboardType:TextInputType.url,autocorrect:false,decoration:const InputDecoration(labelText:'服务器地址',hintText:'http://192.168.1.100:8001')),
+      const SizedBox(height:12),TextField(controller:token,onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,onSubmitted:(_)=>FocusManager.instance.primaryFocus?.unfocus(),enabled:!busy&&!checking&&pending==null&&activeMusic==0&&!submittingMusic,obscureText:true,decoration:const InputDecoration(labelText:'API Key（可选）')),
+      const SizedBox(height:12),FilledButton(onPressed:busy||checking||pending!=null||activeMusic>0||submittingMusic?null:check,child:Text(checking?'连接中…':'测试连接并保存')),
       if(connection.isNotEmpty) Text(connection),
       const SizedBox(height:12),title('模型管理（开发测试）'),const SizedBox(height:8),
       TextField(controller:adminKey,obscureText:true,decoration:const InputDecoration(labelText:'管理员密钥（电脑 muse_data/admin_key.txt）')),
@@ -706,10 +797,10 @@ class _StudioState extends State<Studio> {
   ]);
   @override Widget build(BuildContext context)=>Scaffold(
     appBar:AppBar(backgroundColor:pale,surfaceTintColor:Colors.transparent,toolbarHeight:54,title:Row(children:[Container(width:34,height:34,decoration:BoxDecoration(color:purple,borderRadius:BorderRadius.circular(10)),child:const Icon(Icons.graphic_eq,color:Colors.white,size:22)),const SizedBox(width:9),const Text('MUSE',style:TextStyle(fontSize:23,fontWeight:FontWeight.w700,color:Color(0xff40236f)))]),
-      actions:[if(MediaQuery.viewInsetsOf(context).bottom>0) IconButton(tooltip:'收起键盘',onPressed:()=>FocusManager.instance.primaryFocus?.unfocus(),icon:const Icon(Icons.keyboard_hide_outlined,color:purple)),IconButton(onPressed:(){ FocusManager.instance.primaryFocus?.unfocus(); setState(()=>tab=2); },icon:const Icon(Icons.settings_outlined,color:purple))]),
+      actions:[IconButton(tooltip:'创作任务',onPressed:showTaskCenter,icon:const Icon(Icons.list_alt,color:purple)),if(MediaQuery.viewInsetsOf(context).bottom>0) IconButton(tooltip:'收起键盘',onPressed:()=>FocusManager.instance.primaryFocus?.unfocus(),icon:const Icon(Icons.keyboard_hide_outlined,color:purple)),IconButton(onPressed:(){ FocusManager.instance.primaryFocus?.unfocus(); setState(()=>tab=2); },icon:const Icon(Icons.settings_outlined,color:purple))]),
     body:SafeArea(child:GestureDetector(behavior:HitTestBehavior.translucent,onTap:()=>FocusManager.instance.primaryFocus?.unfocus(),child:Column(children:[
       Expanded(child:IndexedStack(index:tab,children:[createPage(),worksPage(),settingsPage()])),
-      if(pending!=null && tab!=0) InkWell(onTap:showTask,child:Padding(padding:const EdgeInsets.symmetric(horizontal:20,vertical:6),child:Row(children:[const MuseWave(),const SizedBox(width:8),Expanded(child:Text(status,maxLines:1,overflow:TextOverflow.ellipsis)),const Icon(Icons.chevron_right,color:purple)]))),
+      if((pending!=null||activeMusic>0) && tab!=0) InkWell(onTap:showTaskCenter,child:Padding(padding:const EdgeInsets.symmetric(horizontal:20,vertical:6),child:Row(children:[const MuseWave(),const SizedBox(width:8),Expanded(child:Text(activeMusic>0?'$activeMusic 个音乐任务进行中':status,maxLines:1,overflow:TextOverflow.ellipsis)),const Icon(Icons.chevron_right,color:purple)]))),
       if(playing!=null && works.any((w)=>w['file']==playing)) Padding(padding:const EdgeInsets.fromLTRB(16,4,16,4),child:panel(Row(children:[
         Expanded(child:InkWell(onTap:()=>showPlayer(works.firstWhere((w)=>w['file']==playing)),child:Row(children:[const Icon(Icons.music_note,color:purple),const SizedBox(width:8),Expanded(child:Text(works.firstWhere((w)=>w['file']==playing)['name'].toString(),maxLines:1,overflow:TextOverflow.ellipsis))]))),
         StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,s)=>IconButton(onPressed:()=>play(works.firstWhere((w)=>w['file']==playing)),icon:Icon(s.data?.playing==true && s.data?.processingState!=ProcessingState.completed?Icons.pause_circle:Icons.play_circle,color:purple)))
