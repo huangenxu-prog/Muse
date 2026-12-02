@@ -3,6 +3,8 @@ import os
 import tempfile
 import time
 import threading
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 from pathlib import Path
@@ -14,6 +16,22 @@ from server import muse_gateway as g
 from fastapi.testclient import TestClient
 
 class QueueTest(unittest.TestCase):
+    def test_terminate_real_child_process(self):
+        child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)'])
+        g.child=child
+        try:
+            self.assertIsNone(child.poll())
+            g.terminate()
+            self.assertIsNotNone(child.poll())
+            self.assertIsNone(g.child)
+        finally:
+            if child.poll() is None:
+                child.kill();child.wait(timeout=5)
+            g.child=None
+
+    def test_gateway_capability(self):
+        self.assertTrue(g.health()['data']['idempotent_submit'])
+
     def test_cancel_isolated_and_terminal(self):
         started=threading.Event()
         cleaned=threading.Event()

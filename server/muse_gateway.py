@@ -249,7 +249,7 @@ def submit(kind,payload,request_id=None):
 @app.get("/health")
 def health():
     # Gateway readiness is different from lazy-loaded model readiness.
-    return envelope({"status":"ok","service":"MUSE","models_initialized":bool(engine_health.get("models_initialized") and child and child.poll() is None),"llm_initialized":bool(engine_health.get("llm_initialized") and child and child.poll() is None),"gateway":True,"llm_configured":config["lyrics_model"]!="off"})
+    return envelope({"status":"ok","service":"MUSE","models_initialized":bool(engine_health.get("models_initialized") and child and child.poll() is None),"llm_initialized":bool(engine_health.get("llm_initialized") and child and child.poll() is None),"gateway":True,"idempotent_submit":True,"llm_configured":config["lyrics_model"]!="off"})
 @app.get("/v1/muse/stats")
 def stats(authorization:str=Header(default="")):
     auth(authorization,True)

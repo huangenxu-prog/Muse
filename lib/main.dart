@@ -478,6 +478,13 @@ class _StudioState extends State<Studio> {
     }catch(e){notify('无法确认取消：$e');}
     finally{a?.close();cancellingMusic.remove(job);if(mounted)setState((){});}
   }
+  Future<void> discardMusicRecord(Map<String,dynamic> j)async{
+    if(monitoring.contains(j)||isTerminal(j))return;
+    final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('清除本地任务记录？'),content:const Text('只清除手机记录，不代表服务器任务已取消。请在确认任务失效或无需获取时使用。'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('返回')),TextButton(onPressed:()=>Navigator.pop(c,true),child:const Text('清除'))]));
+    if(yes==true&&mounted&&!monitoring.contains(j)&&!isTerminal(j)){
+      await finishJob(j,'discarded','已清除本地记录，服务器状态未知');
+    }
+  }
   Future<void> showTaskCenter() async{
     if(taskCenterOpen||!mounted)return;taskCenterOpen=true;
     try{
@@ -486,13 +493,14 @@ class _StudioState extends State<Studio> {
           return ListView(padding:const EdgeInsets.fromLTRB(18,4,18,24),children:[
             Text('创作任务 · $activeMusic 个进行中',style:const TextStyle(fontSize:23,fontWeight:FontWeight.bold)),
             const SizedBox(height:12),
-            if(pending!=null)ListTile(leading:Icon(Icons.auto_awesome,color:accent),title:Text('AI 歌词创作'),subtitle:Text(status),onTap:(){Navigator.pop(ctx);unawaited(showTask());}),
+            if(pending!=null)ListTile(leading:Icon(Icons.auto_awesome,color:accent),title:Text('AI 歌词创作'),subtitle:Text(status),onTap:(){Navigator.pop(ctx);unawaited(showTask());},trailing:!busy?TextButton(onPressed:resumePending,child:const Text('继续获取')):null),
             if(musicJobs.isEmpty&&pending==null)const Text('还没有创作任务'),
             for(final j in musicJobs)Card(child:Padding(padding:const EdgeInsets.all(10),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
               ListTile(contentPadding:EdgeInsets.zero,leading:Icon(isTerminal(j)?j['phase']=='succeeded'?Icons.check_circle:Icons.info_outline:Icons.music_note,color:accent),title:Text((j['name']??j['description']).toString()),subtitle:Text(j['message']?.toString()??'等待连接'),onTap:(){Navigator.pop(ctx);unawaited(showTask(j));}),
               Wrap(spacing:8,children:[
                 if(!isTerminal(j)&&!monitoring.contains(j))TextButton(onPressed:()=>monitorMusic(j),child:const Text('继续获取')),
                 if(!isTerminal(j)&&j['submitted']!=false)TextButton(onPressed:cancellingMusic.contains(j)?null:()=>cancelMusic(j),child:const Text('取消')),
+                if(!isTerminal(j)&&!monitoring.contains(j))TextButton(onPressed:()=>discardMusicRecord(j),child:const Text('清除失效记录')),
                 if(j['phase']=='failed'||j['phase']=='cancelled')TextButton(onPressed:busy?null:(){final d=j['draft'];if(d is Map){setState((){applyDraft(Map<String,dynamic>.from(d));tab=0;});Navigator.pop(ctx);unawaited(saveDraft());}},child:const Text('恢复草稿')),
                 if(isTerminal(j))TextButton(onPressed:()async{musicJobs.remove(j);await saveMusicJobs();if(mounted)setState((){});},child:const Text('清除记录')),
                 if(j['phase']=='succeeded')TextButton(onPressed:(){Navigator.pop(ctx);setState(()=>tab=1);},child:const Text('查看作品'))

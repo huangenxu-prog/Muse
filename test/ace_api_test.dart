@@ -80,6 +80,14 @@ void main() {
     addTearDown(api.close);
     await expectLater(api.submit({'prompt':'x'}),throwsA(isA<AceRequestError>().having((e)=>e.code,'code',429)));
   });
+  test('submission retry requires idempotent gateway capability', () async {
+    for(final value in [false,true]){
+      final api=AceApi('http://192.168.1.10:8001',client:MockClient((r) async =>
+        http.Response(jsonEncode({'data':{'gateway':true,'idempotent_submit':value},'code':200}),200)));
+      expect(await api.supportsGateway(),value);
+      api.close();
+    }
+  });
   test('failed generation surfaces error', () async {
     final api = AceApi('http://192.168.1.10:8001',client:MockClient((_) async =>
       http.Response('{"code":200,"data":[{"status":2,"result":"failed"}]}',200)));
