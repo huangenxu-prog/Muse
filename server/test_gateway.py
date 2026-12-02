@@ -29,6 +29,16 @@ class QueueTest(unittest.TestCase):
                 child.kill();child.wait(timeout=5)
             g.child=None
 
+    def test_music_does_not_require_lyrics_model(self):
+        with patch.object(g,"ensure_engine",return_value={"models_initialized":True,"llm_initialized":False}),patch.object(g,"terminate"),patch.object(g,"call_music",return_value=[{"file":"mock.wav"}]):
+            with TestClient(g.app) as c:
+                ident=c.post("/release_task",json={"prompt":"manual lyric"}).json()["data"]["task_id"]
+                deadline=time.monotonic()+5
+                while time.monotonic()<deadline:
+                    row=c.post("/query_result",json={"task_id_list":[ident]}).json()["data"][0]
+                    if row["state"] in ("failed","succeeded"):break
+                    time.sleep(.02)
+                self.assertEqual(row["state"],"succeeded")
     def test_gateway_capability(self):
         self.assertTrue(g.health()['data']['idempotent_submit'])
 

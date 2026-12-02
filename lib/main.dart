@@ -13,31 +13,20 @@ import 'ace_api.dart';
 
 const purple = Color(0xff7546cb);
 const pale = Color(0xfff7f4fc);
-final museThemeMode=ValueNotifier<ThemeMode>(ThemeMode.system);
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await JustAudioBackground.init(androidNotificationChannelId:'com.museai.muse.playback',
     androidNotificationChannelName:'MUSE 音乐播放',androidNotificationOngoing:true);
-  final prefs=await SharedPreferences.getInstance();
-  museThemeMode.value=ThemeMode.values.where((v)=>v.name==prefs.getString('theme_mode')).firstOrNull??ThemeMode.system;
   runApp(const MuseApp());
 }
 class MuseApp extends StatelessWidget {
   const MuseApp({super.key});
-  ThemeData makeTheme(Brightness brightness){
-    final dark=brightness==Brightness.dark;
-    final scheme=ColorScheme.fromSeed(seedColor:purple,brightness:brightness);
-    final surface=dark?const Color(0xff211c2b):Colors.white;
-    return ThemeData(useMaterial3:true,colorScheme:scheme,
-      scaffoldBackgroundColor:dark?const Color(0xff15111c):pale,
-      inputDecorationTheme:InputDecorationTheme(filled:true,fillColor:surface,
+  @override Widget build(BuildContext context)=>MaterialApp(
+    title:'MUSE',debugShowCheckedModeBanner:false,themeMode:ThemeMode.light,
+    theme:ThemeData(useMaterial3:true,colorScheme:ColorScheme.fromSeed(seedColor:purple),
+      scaffoldBackgroundColor:pale,inputDecorationTheme:InputDecorationTheme(filled:true,fillColor:Colors.white,
         border:OutlineInputBorder(borderRadius:BorderRadius.circular(16),borderSide:BorderSide.none)),
-      cardTheme:CardThemeData(color:surface,elevation:0));
-  }
-  @override Widget build(BuildContext context)=>ValueListenableBuilder<ThemeMode>(
-    valueListenable:museThemeMode,builder:(context,mode,_)=>MaterialApp(
-      title:'MUSE',debugShowCheckedModeBanner:false,theme:makeTheme(Brightness.light),
-      darkTheme:makeTheme(Brightness.dark),themeMode:mode,home:const Studio()));
+      cardTheme:const CardThemeData(color:Colors.white,elevation:0)),home:const Studio());
 }
 class Studio extends StatefulWidget {
   const Studio({super.key});
@@ -61,15 +50,14 @@ class _StudioState extends State<Studio> {
   final storage = const FlutterSecureStorage();
   final player = AudioPlayer();
   SharedPreferences? prefs;
-  bool get dark=>Theme.of(context).brightness==Brightness.dark;
-  Color get ink=>dark?const Color(0xffeee5f9):const Color(0xff302044);
-  Color get heading=>dark?const Color(0xffeee5f9):const Color(0xff40236f);
-  Color get muted=>dark?const Color(0xffc2b1d8):const Color(0xff8063a8);
-  Color get subtle=>dark?const Color(0xffb2a3c3):const Color(0xff9686aa);
-  Color get tint=>dark?const Color(0xff382c4a):const Color(0xffede5f7);
-  Color get accent=>dark?const Color(0xffc7a7ff):purple;
-  Color get pageBg=>Theme.of(context).scaffoldBackgroundColor;
-  Color get panelBg=>dark?const Color(0xff211c2b):Colors.white;
+  Color get ink=>const Color(0xff302044);
+  Color get heading=>const Color(0xff40236f);
+  Color get muted=>const Color(0xff8063a8);
+  Color get subtle=>const Color(0xff9686aa);
+  Color get tint=>const Color(0xffede5f7);
+  Color get accent=>purple;
+  Color get pageBg=>pale;
+  Color get panelBg=>Colors.white;
   Map<String,dynamic>? pending;
   List<Map<String,dynamic>> musicJobs=[];
   final monitoring=<Map<String,dynamic>>{};
@@ -816,11 +804,6 @@ class _StudioState extends State<Studio> {
       const SizedBox(height:12),TextField(controller:token,onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,onSubmitted:(_)=>FocusManager.instance.primaryFocus?.unfocus(),enabled:!busy&&!checking&&pending==null&&activeMusic==0&&!submittingMusic,obscureText:true,decoration:const InputDecoration(labelText:'API Key（可选）')),
       const SizedBox(height:12),FilledButton(onPressed:busy||checking||pending!=null||activeMusic>0||submittingMusic?null:check,child:Text(checking?'连接中…':'测试连接并保存')),
       if(connection.isNotEmpty) Text(connection),
-      const SizedBox(height:12),title('外观'),
-      ValueListenableBuilder<ThemeMode>(valueListenable:museThemeMode,builder:(c,mode,_)=>DropdownButtonFormField<ThemeMode>(
-        value:mode,decoration:const InputDecoration(labelText:'显示模式'),
-        items:const [DropdownMenuItem(value:ThemeMode.system,child:Text('跟随系统')),DropdownMenuItem(value:ThemeMode.light,child:Text('浅色')),DropdownMenuItem(value:ThemeMode.dark,child:Text('深色'))],
-        onChanged:(v)async{if(v!=null){museThemeMode.value=v;await prefs?.setString('theme_mode',v.name);}})),
       const SizedBox(height:12),title('模型管理（开发测试）'),const SizedBox(height:8),
       TextField(controller:adminKey,obscureText:true,decoration:const InputDecoration(labelText:'管理员密钥（电脑 muse_data/admin_key.txt）')),
       TextButton(onPressed:busy?null:modelSettings,child:const Text('模型与推理设置')),

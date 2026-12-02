@@ -44,6 +44,8 @@ def write(path,obj):
     tmp.replace(path)
 config={**DEFAULT,**read(CONFIG,{})}
 last_good=read(GOOD,None)
+verified_config=None
+verified_kinds=set()
 config_notice=""
 jobs=read(STATE,{})
 queue=deque()
@@ -94,13 +96,13 @@ def ensure_engine(j):
         cfg=dict(j["config"])
         env=dict(os.environ, MUSE_BIND="127.0.0.1",MUSE_PORT="8002",
             ACESTEP_CONFIG_PATH=cfg["music_model"],ACESTEP_DEVICE=cfg["device"],
-            ACESTEP_DTYPE=cfg["dtype"],ACESTEP_INIT_LLM="true" if cfg["lyrics_model"]!="off" else "false",
+            ACESTEP_DTYPE=cfg["dtype"],ACESTEP_INIT_LLM="false",ACESTEP_NO_INIT="false",
             ACESTEP_LM_MODEL_PATH=cfg["lyrics_model"] if cfg["lyrics_model"]!="off" else DEFAULT["lyrics_model"],
             ACESTEP_LM_DEVICE=cfg["device"],ACESTEP_OFFLOAD_TO_CPU=str(cfg["offload"]).lower(),
             ACESTEP_OFFLOAD_DIT_TO_CPU=str(cfg["dit_offload"]).lower(),ACESTEP_QUEUE_WORKERS="1",
             ACESTEP_API_WORKERS="1")
         log=open(DATA/"engine.log","ab",buffering=0)
-        try:child=subprocess.Popen([sys.executable,str(HERE/"start_muse.py")],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
+        try:child=subprocess.Popen([sys.executable,str(HERE/("lyrics_worker.py" if j["kind"]=="lyrics" else "start_muse.py"))],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
         finally:log.close()
     deadline=time.monotonic()+600
     while time.monotonic()<deadline:
@@ -108,10 +110,15 @@ def ensure_engine(j):
         if child.poll() is not None:raise RuntimeError("音乐引擎启动失败，请查看 engine.log")
         try:
             h=rpc("/health",timeout=2)
-            if h.get("models_initialized"):
+            ready=h.get("llm_initialized") if j["kind"]=="lyrics" else h.get("models_initialized")
+            if ready:
+                actual=h.get("loaded_lm_model") if j["kind"]=="lyrics" else h.get("loaded_model")
+                expected=j["config"]["lyrics_model" if j["kind"]=="lyrics" else "music_model"]
+                if actual and actual!=expected:
+                    raise ValueError("模型实际加载结果与设置不一致")
                 engine_health=h
                 return h
-        except (OSError,ValueError,RuntimeError):pass
+        except (OSError,RuntimeError):pass
         time.sleep(1)
     raise TimeoutError("模型加载超时")
 def call_lyrics(j):
@@ -172,7 +179,7 @@ def call_music(j):
     if not result:raise RuntimeError("未获得音频")
     return result
 def worker():
-    global active,last_good,config_notice
+    global active,last_good,config_notice,verified_config,verified_kinds
     last_cfg=None
     while True:
         with cv:
@@ -184,13 +191,22 @@ def worker():
         outcome="failed";error="";result=[]
         initialized=False
         try:
-            if last_cfg!=j["config"]:terminate()
-            health=ensure_engine(j);last_cfg=j["config"]
-            if j["config"]["lyrics_model"]!="off" and not health.get("llm_initialized"):
+            signature=(j["kind"],j["config"])
+            if j["kind"]=="lyrics" and j["config"]["lyrics_model"]=="off":
+                initialized=True
+                raise RuntimeError("歌词模型已关闭，可在我的页面启用")
+            if last_cfg!=signature:terminate()
+            health=ensure_engine(j);last_cfg=signature
+            if j["kind"]=="lyrics" and not health.get("llm_initialized"):
                 raise RuntimeError("歌词模型未初始化，请检查模型设置")
             initialized=True
             with cv:
-                last_good=dict(j["config"]);write(GOOD,last_good);config_notice=""
+                if verified_config!=j["config"]:
+                    verified_config=dict(j["config"]);verified_kinds=set()
+                verified_kinds.add(j["kind"])
+                required={"music"} if j["config"]["lyrics_model"]=="off" else {"music","lyrics"}
+                if required<=verified_kinds:
+                    last_good=dict(j["config"]);write(GOOD,last_good);config_notice=""
             result=call_lyrics(j) if j["kind"]=="lyrics" else call_music(j)
             outcome="succeeded"
         except InterruptedError:outcome="cancelled"
@@ -210,6 +226,7 @@ def worker():
             if outcome=="failed" and not initialized and last_good and j["config"]!=last_good and config==j["config"]:
                 bad=dict(config)
                 config.clear();config.update(last_good);write(CONFIG,config)
+                verified_config=None;verified_kinds=set()
                 config_notice="新模型初始化失败，已恢复上一次验证成功的配置"
                 error+="；"+config_notice
                 for queued_id in list(queue):

@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check server syntax
-        run: python3 -m py_compile server/start_muse.py server/muse_gateway.py server/muse_manager.pyw
+        run: python3 -m py_compile server/start_muse.py server/muse_gateway.py server/muse_manager.pyw server/lyrics_worker.py
       - name: Test local queue and cancellation contract
         run: |
           python3 -m pip install fastapi httpx
