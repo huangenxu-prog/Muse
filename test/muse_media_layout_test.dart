@@ -37,11 +37,11 @@ void main(){
     await tester.pumpAndSettle();
     expect(find.text('分享作品'),findsOneWidget);
     expect(find.text('9:16 竖屏'),findsOneWidget);
-    expect(find.text('暂无真实逐句时间轴，暂不可用'),findsOneWidget);
+    expect(find.text('这首歌暂不支持歌词跟随音乐显示'),findsOneWidget);
     await capture(tester,root,'share-top');
-    await tester.ensureVisible(find.text('分享片段'));await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('选择分享片段'));await tester.pumpAndSettle();
     await capture(tester,root,'share-options');
-    await tester.tap(find.text('分享片段'));await tester.pumpAndSettle();
+    await tester.tap(find.text('选择分享片段'));await tester.pumpAndSettle();
     expect(find.text('选择精彩片段'),findsOneWidget);
     expect(find.text('00:00 — 00:30'),findsOneWidget);
     await tester.tap(find.text('60 秒'));await tester.pumpAndSettle();
@@ -98,7 +98,7 @@ void main(){
     await tester.pumpAndSettle();
     expect(find.text('导出作品'),findsOneWidget);
     expect(find.text('MP3 音频'),findsOneWidget);
-    expect(find.text('当前源文件为 WAV，暂未提供 MP3 编码'),findsOneWidget);
+    expect(find.text('这首歌暂时只能导出 WAV 音频'),findsOneWidget);
     expect(find.text('WAV 音频'),findsOneWidget);
     expect(find.text('歌词文件'),findsOneWidget);
     expect(find.text('歌曲封面'),findsOneWidget);
