@@ -1324,9 +1324,15 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   String authorLabel(Map<String,dynamic> w){final a=(w['author']??'').toString().trim();return a.isEmpty?'未署名':a;}
   String clock(Duration d)=>'${d.inMinutes.toString().padLeft(2,'0')}:${(d.inSeconds%60).toString().padLeft(2,'0')}';
   Future<void> showQueue()async{
-    await showModalBottomSheet<void>(context:context,showDragHandle:true,backgroundColor:pageBg,builder:(c)=>SafeArea(child:ListView(shrinkWrap:true,padding:const EdgeInsets.all(16),children:[
-      Text('播放队列',style:TextStyle(color:heading,fontSize:20,fontWeight:FontWeight.w500)),
-      for(final item in playbackQueue)ListTile(title:Text(item['name'].toString(),style:TextStyle(color:heading)),subtitle:Text(workVersion(item),style:TextStyle(color:muted)),trailing:Icon(item['file']==playing?Icons.graphic_eq:Icons.play_circle_outline,color:accent),onTap:(){Navigator.pop(c);if(item['file']!=playing)unawaited(play(item));})
+    await showModalBottomSheet<void>(context:context,isScrollControlled:true,showDragHandle:true,backgroundColor:pageBg,builder:(c)=>SafeArea(child:ListView(shrinkWrap:true,padding:const EdgeInsets.fromLTRB(20,0,20,16),children:[
+      sheetHeading('播放队列'),
+      for(final item in playbackQueue)Padding(padding:const EdgeInsets.only(bottom:8),child:Material(
+        color:item['file']==playing?tint:Colors.white,borderRadius:BorderRadius.circular(15),
+        child:ListTile(shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(15)),leading:musicBadge(size:38),
+          title:Text(item['name'].toString(),maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(color:heading,fontSize:15,fontWeight:FontWeight.w500)),
+          subtitle:Text(workVersion(item),maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(color:muted,fontSize:12)),
+          trailing:Icon(item['file']==playing?Icons.graphic_eq:Icons.play_circle_outline,color:accent),
+          onTap:(){Navigator.pop(c);if(item['file']!=playing)unawaited(play(item));})))
     ])));
   }
   Future<void> showFullLyrics(BuildContext context,Map<String,dynamic> initial) async {
@@ -1439,13 +1445,13 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   }
   Future<void> changeCover(Map<String,dynamic> w)async{
     final choice=await showModalBottomSheet<int>(context:context,showDragHandle:true,backgroundColor:pageBg,builder:(c)=>SafeArea(child:Padding(padding:const EdgeInsets.fromLTRB(20,8,20,20),child:Column(mainAxisSize:MainAxisSize.min,children:[
-      Text('更换作品封面',style:TextStyle(color:heading,fontSize:19,fontWeight:FontWeight.w500)),
-      const SizedBox(height:18),
+      sheetHeading('更换作品封面'),
+      const SizedBox(height:4),
       Row(children:[for(var i=0;i<3;i++)...[
         if(i>0)const SizedBox(width:10),
         Expanded(child:InkWell(onTap:()=>Navigator.pop(c,i),child:Column(children:[
           AspectRatio(aspectRatio:1,child:Container(decoration:BoxDecoration(border:Border.all(color:coverTheme(w)==i&&w['cover']==null?accent:Colors.transparent,width:2),borderRadius:BorderRadius.circular(12)),child:_WorkCover(name:w['name'].toString(),author:authorLabel(w),compact:true,theme:i))),
-          const SizedBox(height:7),Text(['梦幻月夜','山野静谧','暖色暮光'][i],style:TextStyle(fontSize:12,color:muted))
+          const SizedBox(height:7),Text(['梦幻月夜','山野静谧','暖色暮光'][i],style:TextStyle(fontSize:12,color:coverTheme(w)==i&&w['cover']==null?accent:muted,fontWeight:coverTheme(w)==i&&w['cover']==null?FontWeight.w600:FontWeight.w400))
         ])))
       ]]),
       const SizedBox(height:16),
@@ -1896,10 +1902,10 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Widget workMenu(Map<String,dynamic> w,{bool inDetail=false,ValueChanged<String>? onAction})=>Builder(builder:(anchor)=>IconButton(
     tooltip:'作品操作',padding:EdgeInsets.zero,icon:Icon(Icons.more_vert,color:subtle,size:20),onPressed:()async{
       final selected=await showModalBottomSheet<String>(context:anchor,isScrollControlled:true,backgroundColor:pageBg,showDragHandle:true,shape:const RoundedRectangleBorder(borderRadius:BorderRadius.vertical(top:Radius.circular(24))),builder:(c)=>SafeArea(child:ListView(shrinkWrap:true,padding:const EdgeInsets.fromLTRB(20,0,20,18),children:[
-        Text('作品操作',textAlign:TextAlign.center,style:TextStyle(color:heading,fontSize:18,fontWeight:FontWeight.w500)),const SizedBox(height:10),
+        sheetHeading('作品操作'),
         customCard(Column(children:[
           for(final item in [if(!inDetail)('versions','作品详情',Icons.library_music_outlined),('detail','播放与歌词',Icons.play_circle_outline),('recreate','再次创作',Icons.refresh),('share_video','分享作品',Icons.share_outlined),('export','导出作品',Icons.download_outlined),('author','修改署名',Icons.person_outline),('cover','更换封面',Icons.image_outlined),('lyrics','导出歌词',Icons.description_outlined),('rename','重命名',Icons.edit_outlined)])
-            InkWell(onTap:()=>Navigator.pop(c,item.$1),child:Padding(padding:const EdgeInsets.symmetric(vertical:10),child:Row(children:[Icon(item.$3,color:accent,size:20),const SizedBox(width:12),Expanded(child:Text(item.$2,style:TextStyle(color:heading,fontSize:15)))])))
+            InkWell(borderRadius:BorderRadius.circular(12),onTap:()=>Navigator.pop(c,item.$1),child:Padding(padding:const EdgeInsets.symmetric(vertical:9),child:Row(children:[Container(width:32,height:32,decoration:BoxDecoration(color:tint,borderRadius:BorderRadius.circular(10)),child:Icon(item.$3,color:accent,size:18)),const SizedBox(width:12),Expanded(child:Text(item.$2,style:TextStyle(color:heading,fontSize:15)))])))
         ])),const SizedBox(height:9),
         customCard(InkWell(onTap:()=>Navigator.pop(c,'delete'),child:Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Row(children:[const Icon(Icons.delete_outline,color:Color(0xffb65e72),size:20),const SizedBox(width:12),const Text('删除作品',style:TextStyle(color:Color(0xffb65e72),fontSize:15))])))),
         TextButton(onPressed:()=>Navigator.pop(c),child:const Text('取消'))
