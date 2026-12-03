@@ -104,7 +104,7 @@ class _ShareVideoState extends State<ShareVideoPage>{
       if(scroll.hasClients)scroll.jumpTo(0);
       final file=await (widget.renderVideo??renderVideo)(posterKey,widget.file,start,length);
       if(mounted)setState(()=>generatedVideo=file);
-    }catch(e){if(mounted)setState(()=>error='视频生成失败：$e');}
+    }catch(e){if(mounted)setState(()=>error=friendlyCreationError(e,fallback:'这次视频没有制作完成，请再试一次。'));}
     finally{
       if(mounted){
         setState((){busy=false;cleanPoster=false;});
@@ -121,7 +121,7 @@ class _ShareVideoState extends State<ShareVideoPage>{
     try{
       if(widget.shareVideo!=null){await widget.shareVideo!(context,file);}
       else{await MuseMedia.share(context,file,name:_safe(title)+'.mp4',mime:'video/mp4').timeout(const Duration(minutes:2));}
-    }catch(e){if(mounted)setState(()=>error='视频已生成，分享未完成：$e');}
+    }catch(e){if(mounted)setState(()=>error='视频已生成，分享未完成，可以再次分享。');}
     finally{if(mounted)setState(()=>sharing=false);}
   }
   void invalidateVideo(){generatedVideo=null;error=null;}
@@ -181,11 +181,11 @@ class _ShareVideoState extends State<ShareVideoPage>{
         if(mounted)setState((){if(theme!=i)invalidateVideo();theme=i;});
       },child:Column(children:[AspectRatio(aspectRatio:1,child:Container(decoration:BoxDecoration(color:[const Color(0xff655575),const Color(0xff393039),const Color(0xff527062),const Color(0xffede5f7)][i],borderRadius:BorderRadius.circular(12),border:Border.all(color:theme==i?const Color(0xffa782e5):Colors.transparent,width:2)),alignment:Alignment.center,child:Icon([Icons.nights_stay_outlined,Icons.album_outlined,Icons.landscape_outlined,Icons.add_photo_alternate_outlined][i],color:i==3?_purple:Colors.white,size:26))),const SizedBox(height:6),Text(['梦幻','极简','自然','自定义'][i],style:TextStyle(color:theme==i?_purple:_muted,fontSize:13))]))))]),
       const SizedBox(height:16),rowCard(Column(children:[
-        option('显示动态歌词',const Icon(Icons.radio_button_unchecked,color:_subtle,size:23),detail:'暂无真实逐句时间轴，暂不可用'),
+        option('显示动态歌词',const Icon(Icons.radio_button_unchecked,color:_subtle,size:23),detail:'这首歌暂不支持歌词跟随音乐显示'),
         const Divider(height:1,thickness:.7,color:Color(0xffeee8f3)),
         option('显示创作者署名',Icon(author?Icons.check_circle:Icons.radio_button_unchecked,color:author?const Color(0xff242027):_subtle,size:23),tap:busy?null:()=>setState((){author=!author;invalidateVideo();})),
         const Divider(height:1,thickness:.7,color:Color(0xffeee8f3)),
-        option('分享片段',Row(mainAxisSize:MainAxisSize.min,children:[
+        option('选择分享片段',Row(mainAxisSize:MainAxisSize.min,children:[
           Text(loading?'读取中':total<=0?'不可用':length>=total?'完整版':'${length.round()} 秒',style:const TextStyle(color:_muted,fontSize:15)),const SizedBox(width:5),const Icon(Icons.chevron_right,color:_subtle,size:18)
         ]),tap:busy||loading||total<=0?null:chooseClip)
       ])),
@@ -344,7 +344,7 @@ class _ExportPageState extends State<ExportPage>{
     try{
       final result=await (widget.prepareExport??prepare)(kind);
       if(mounted)setState((){prepared=result.$1;preparedName=result.$2;});
-    }catch(e){if(mounted)setState(()=>error='导出失败：$e');}
+    }catch(e){if(mounted)setState(()=>error=friendlyCreationError(e,fallback:'文件未能导出，请再试一次。'));}
     finally{if(mounted)setState(()=>busy=false);}
   }
   Future<void> sharePrepared()async{
@@ -354,7 +354,7 @@ class _ExportPageState extends State<ExportPage>{
     try{
       if(widget.shareExport!=null){await widget.shareExport!(context,file,filename);}
       else{await MuseMedia.share(context,file,name:filename).timeout(const Duration(minutes:2));}
-    }catch(e){if(mounted)setState(()=>error='文件已准备完成，分享未完成：$e');}
+    }catch(e){if(mounted)setState(()=>error='文件已准备好，分享未完成，可以再次分享。');}
     finally{if(mounted)setState(()=>sharing=false);}
   }
   @override Widget build(BuildContext context){
@@ -368,7 +368,7 @@ class _ExportPageState extends State<ExportPage>{
         Text(widget.work['name'].toString(),textAlign:TextAlign.center,style:const TextStyle(fontSize:23,color:_heading,fontWeight:FontWeight.w600)),
         const SizedBox(height:8),if(meta.isNotEmpty)Text(meta,textAlign:TextAlign.center,style:const TextStyle(color:_muted,fontSize:14)),
         const SizedBox(height:24),
-        for(final item in [('MP3 音频',mp3?'日常分享、播放及收藏':'当前源文件为 WAV，暂未提供 MP3 编码',Icons.music_note_outlined,'audio',mp3),('WAV 音频','无损编码，保留源音频质量',Icons.graphic_eq,'wav',true),('歌词文件','单独保存完整歌词',Icons.description_outlined,'lyrics',true),('歌曲封面','用于音乐发布或个人收藏',Icons.image_outlined,'cover',true)])
+        for(final item in [('MP3 音频',mp3?'日常分享、播放及收藏':'这首歌暂时只能导出 WAV 音频',Icons.music_note_outlined,'audio',mp3),('WAV 音频','保留原始音质，适合收藏',Icons.graphic_eq,'wav',true),('歌词文件','单独保存完整歌词',Icons.description_outlined,'lyrics',true),('歌曲封面','用于音乐发布或个人收藏',Icons.image_outlined,'cover',true)])
           Padding(padding:const EdgeInsets.only(bottom:12),child:Material(color:Colors.white,borderRadius:BorderRadius.circular(18),child:InkWell(
             borderRadius:BorderRadius.circular(18),onTap:busy||sharing||!item.$5?null:()=>export(item.$4),
             child:Padding(padding:const EdgeInsets.symmetric(horizontal:12,vertical:14),child:Row(children:[
@@ -380,12 +380,12 @@ class _ExportPageState extends State<ExportPage>{
             ]))))),
         _mediaPrimary(busy&&activeKind=='zip'?'正在导出…':'导出完整作品包',Icons.inventory_2_outlined,busy||sharing?null:()=>export('zip')),
         if(prepared!=null&&!busy)...[
-          const SizedBox(height:14),const Row(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(Icons.check_circle_outline,color:_purple,size:18),SizedBox(width:6),Text('导出文件已准备完成',style:TextStyle(color:_muted,fontSize:14))]),
+          const SizedBox(height:14),const Row(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(Icons.check_circle_outline,color:_purple,size:18),SizedBox(width:6),Text('文件已准备好',style:TextStyle(color:_muted,fontSize:14))]),
           const SizedBox(height:6),Text(preparedName??'',textAlign:TextAlign.center,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(color:_subtle,fontSize:12)),
           const SizedBox(height:10),_mediaPrimary('保存或分享文件',Icons.share_outlined,sharing?null:sharePrepared),
         ],
         if(error!=null)Padding(padding:const EdgeInsets.only(top:12),child:SelectableText(error!,style:const TextStyle(color:_muted,fontSize:12))),
-        const SizedBox(height:12),const Text('音频、歌词、封面及创作信息',textAlign:TextAlign.center,style:TextStyle(color:_subtle,fontSize:12))
+        const SizedBox(height:12),const Text('一并保存音乐、歌词、封面和创作内容',textAlign:TextAlign.center,style:TextStyle(color:_subtle,fontSize:12))
       ]))));
   }
 }
@@ -407,7 +407,7 @@ class _CoverCaptureDialogState extends State<_CoverCaptureDialog>{
     }catch(e){if(mounted)setState(()=>error=e.toString());}
   }
   @override Widget build(BuildContext context)=>AlertDialog(
-    title:Text(error==null?'准备导出封面':'封面导出失败'),
+    title:Text(error==null?'正在准备封面':'封面导出失败'),
     content:Column(mainAxisSize:MainAxisSize.min,children:[
       RepaintBoundary(key:key,child:SizedBox(width:190,height:190,child:widget.cover)),
       const SizedBox(height:14),if(error==null)const CircularProgressIndicator()else Text(error!)
