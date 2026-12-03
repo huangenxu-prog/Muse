@@ -11,7 +11,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
-const _purple=Color(0xff7546cb),_pale=Color(0xfff7f4fc),_heading=Color(0xff40236f),_muted=Color(0xff8063a8),_subtle=Color(0xff9686aa);
+const _purple=Color(0xff6e48c2),_pale=Color(0xfff5f4fa),_heading=Color(0xff3b246a),_muted=Color(0xff8063a8),_subtle=Color(0xff9686aa);
 String _clock(double sec){final v=math.max(0,sec.floor());return '${(v~/60).toString().padLeft(2,'0')}:${(v%60).toString().padLeft(2,'0')}';}
 String _safe(String value)=>value.replaceAll(RegExp(r'[/\\:*?"<>|]'),'_').trim().isEmpty?'MUSE':value.replaceAll(RegExp(r'[/\\:*?"<>|]'),'_').trim();
 class MuseMedia{
@@ -73,7 +73,7 @@ class _ShareVideoState extends State<ShareVideoPage>{
     if(previewing){await stop();return;}
     if(length<=0)return;
     setState(()=>previewing=true);
-    try{await widget.previewClip(start,length);if(!mounted||!previewing)return;previewTimer=Timer(Duration(milliseconds:(length*1000).round()),()=>unawaited(stop()));}
+    try{await widget.previewClip(start,length);if(!mounted||!previewing){await widget.stopPreview();return;}previewTimer=Timer(Duration(milliseconds:(length*1000).round()),()=>unawaited(stop()));}
     catch(e){if(mounted)setState((){previewing=false;error=e.toString();});}
   }
   Future<void> generate()async{
@@ -134,7 +134,7 @@ class _ShareVideoState extends State<ShareVideoPage>{
       ]))));
     }));
   }
-  @override Widget build(BuildContext context)=>Scaffold(backgroundColor:_pale,appBar:AppBar(
+  @override Widget build(BuildContext context)=>PopScope(canPop:!busy,child:Scaffold(backgroundColor:_pale,appBar:AppBar(
     backgroundColor:_pale,surfaceTintColor:Colors.transparent,centerTitle:true,
     leading:IconButton(onPressed:busy?null:()=>Navigator.pop(context),icon:const Icon(Icons.arrow_back_ios_new,color:_purple,size:19)),
     title:const Text('分享作品',style:TextStyle(color:_heading,fontSize:19,fontWeight:FontWeight.w500)),
@@ -158,7 +158,7 @@ class _ShareVideoState extends State<ShareVideoPage>{
       const SizedBox(height:14),
       if(error!=null)Padding(padding:const EdgeInsets.only(bottom:12),child:SelectableText(error!,style:const TextStyle(color:_muted,fontSize:12))),
       _mediaPrimary(busy?'正在生成音乐视频…':'生成音乐视频',Icons.movie_creation_outlined,busy||loading||total<=0?null:generate),
-    ]))));
+    ])))));
 }
 Widget _mediaPrimary(String label,IconData icon,VoidCallback? action)=>SizedBox(width:double.infinity,height:54,child:FilledButton.icon(
   style:FilledButton.styleFrom(backgroundColor:_purple,foregroundColor:Colors.white,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),
@@ -189,7 +189,7 @@ class _ClipSelectionPageState extends State<_ClipSelectionPage>{
     setState((){playing=true;error=null;});
     try{
       await widget.previewClip(start,length);
-      if(!mounted||!playing)return;
+      if(!mounted||!playing){await widget.stopPreview();return;}
       timer=Timer(Duration(milliseconds:(length*1000).round()),()=>unawaited(stop()));
     }catch(e){if(mounted)setState((){playing=false;error=e.toString();});}
   }
@@ -264,6 +264,9 @@ class ExportPage extends StatefulWidget{
 class _ExportPageState extends State<ExportPage>{
   bool busy=false;
   Future<File> coverFile()async{
+    final path=widget.work['cover']?.toString();
+    if(path!=null&&path.isNotEmpty){try{await precacheImage(FileImage(File(path)),context);}catch(_){}}
+    if(!mounted)throw StateError('导出页面已关闭');
     final result=await showDialog<File>(context:context,barrierDismissible:false,builder:(c)=>_CoverCaptureDialog(cover:widget.cover,name:name));
     if(result==null)throw StateError('未能生成封面');
     return result;
@@ -298,7 +301,7 @@ class _ExportPageState extends State<ExportPage>{
     final draft=widget.work['draft'];
     final style=draft is Map?(draft['template_name']??draft['style']??'').toString():'';
     final meta=[if(duration is num)_clock(duration.toDouble()),if(style.isNotEmpty)style].join(' · ');
-    return Scaffold(backgroundColor:_pale,appBar:AppBar(backgroundColor:_pale,surfaceTintColor:Colors.transparent,automaticallyImplyLeading:false,centerTitle:true,title:const Text('导出作品',style:TextStyle(fontSize:19,color:_heading,fontWeight:FontWeight.w500)),actions:[IconButton(onPressed:busy?null:()=>Navigator.pop(context),icon:const Icon(Icons.close,color:_subtle,size:20))]),
+    return PopScope(canPop:!busy,child:Scaffold(backgroundColor:_pale,appBar:AppBar(backgroundColor:_pale,surfaceTintColor:Colors.transparent,automaticallyImplyLeading:false,centerTitle:true,title:const Text('导出作品',style:TextStyle(fontSize:19,color:_heading,fontWeight:FontWeight.w500)),actions:[IconButton(onPressed:busy?null:()=>Navigator.pop(context),icon:const Icon(Icons.close,color:_subtle,size:20))]),
       body:SafeArea(child:ListView(padding:const EdgeInsets.fromLTRB(20,22,20,24),children:[
         Text(widget.work['name'].toString(),textAlign:TextAlign.center,style:const TextStyle(fontSize:23,color:_heading,fontWeight:FontWeight.w600)),
         const SizedBox(height:8),if(meta.isNotEmpty)Text(meta,textAlign:TextAlign.center,style:const TextStyle(color:_muted,fontSize:14)),
@@ -315,7 +318,7 @@ class _ExportPageState extends State<ExportPage>{
             ]))))),
         _mediaPrimary(busy?'正在导出…':'导出完整作品包',Icons.inventory_2_outlined,busy?null:()=>export('zip')),
         const SizedBox(height:12),const Text('音频、歌词、封面及创作信息',textAlign:TextAlign.center,style:TextStyle(color:_subtle,fontSize:12))
-      ])));
+      ]))));
   }
 }
 class _CoverCaptureDialog extends StatefulWidget{
