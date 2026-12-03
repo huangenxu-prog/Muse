@@ -13,6 +13,7 @@ void main(){
     expect(a['payload']['lyrics'],'[Verse]\n雨落下');
     expect(a['payload']['audio_duration'],60);
     expect(a['payload']['batch_size'],1);
+    expect(a['lyrics_origin'],'generated');
     expect(lyric['quick_music']['draft']['lyrics'],'');
   });
   test('variants group by identity, not display title',(){
