@@ -1,26 +1,13 @@
 import 'dart:io';
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:muse/muse_media.dart';
-
-Future<void> capture(WidgetTester tester,GlobalKey root,String name)async{
-  await tester.pump();
-  final boundary=root.currentContext!.findRenderObject() as RenderRepaintBoundary;
-  await tester.runAsync(()async{
-    final image=await boundary.toImage(pixelRatio:1);
-    try{
-      final data=await image.toByteData(format:ui.ImageByteFormat.png);
-      final dir=Directory('test-output');await dir.create(recursive:true);
-      await File('${dir.path}/$name.png').writeAsBytes(data!.buffer.asUint8List());
-    }finally{image.dispose();}
-  });
-}
+import 'visual_test_support.dart';
 
 void main(){
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadVisualFonts);
   final messenger=TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final work=<String,dynamic>{
     'name':'夏夜的海风','author':'测试署名','duration':180,
@@ -41,11 +28,11 @@ void main(){
     addTearDown(()=>tester.binding.setSurfaceSize(null));
     final root=GlobalKey();
     var previews=0,stops=0;
-    await tester.pumpWidget(RepaintBoundary(key:root,child:MaterialApp(home:ShareVideoPage(
+    await tester.pumpWidget(visualApp(root,ShareVideoPage(
       work:work,file:File('fixture.wav'),cover:const ColoredBox(color:Colors.purple),
       previewClip:(a,b)async{previews++;expect(a>=0,true);expect(a+b<=180,true);},
       stopPreview:()async{stops++;},
-    ))));
+    )));
     await tester.pumpAndSettle();
     expect(find.text('分享作品'),findsOneWidget);
     expect(find.text('9:16 竖屏'),findsOneWidget);
@@ -71,7 +58,7 @@ void main(){
     await tester.binding.setSurfaceSize(const Size(393,852));
     addTearDown(()=>tester.binding.setSurfaceSize(null));
     final root=GlobalKey();
-    await tester.pumpWidget(RepaintBoundary(key:root,child:MaterialApp(home:ExportPage(work:work,file:File('fixture.wav'),cover:const ColoredBox(color:Colors.purple)))));
+    await tester.pumpWidget(visualApp(root,ExportPage(work:work,file:File('fixture.wav'),cover:const ColoredBox(color:Colors.purple))));
     await tester.pumpAndSettle();
     expect(find.text('导出作品'),findsOneWidget);
     expect(find.text('MP3 音频'),findsOneWidget);
