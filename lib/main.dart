@@ -22,6 +22,16 @@ import 'dart:ui' as ui;
 
 const purple = Color(0xff6e48c2);
 const pale = Color(0xfff5f4fa);
+const _dialogHeading=Color(0xff39216b);
+const _dialogMuted=Color(0xff8064a5);
+final _museNavigation=_MuseNavigation();
+class _MuseNavigation extends NavigatorObserver {
+  VoidCallback? onReturnHome;
+  @override void didPop(Route<dynamic> route,Route<dynamic>? previousRoute){
+    super.didPop(route,previousRoute);
+    if(previousRoute?.isFirst==true)WidgetsBinding.instance.addPostFrameCallback((_)=>onReturnHome?.call());
+  }
+}
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await JustAudioBackground.init(androidNotificationChannelId:'com.museai.muse.playback',
@@ -33,12 +43,26 @@ ThemeData museTheme({String? fontFamily})=>ThemeData(
   fontFamily:fontFamily,scaffoldBackgroundColor:pale,
   inputDecorationTheme:InputDecorationTheme(filled:true,fillColor:Colors.white,
     border:OutlineInputBorder(borderRadius:BorderRadius.circular(16),borderSide:BorderSide.none)),
-  cardTheme:const CardThemeData(color:Colors.white,elevation:0));
+  cardTheme:const CardThemeData(color:Colors.white,elevation:0),
+  dialogTheme:DialogThemeData(backgroundColor:Colors.white,surfaceTintColor:Colors.transparent,elevation:0,
+    shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(26)),
+    titleTextStyle:const TextStyle(color:_dialogHeading,fontSize:20,fontWeight:FontWeight.w600),
+    contentTextStyle:const TextStyle(color:_dialogMuted,fontSize:15,height:1.55),
+    actionsPadding:const EdgeInsets.fromLTRB(20,0,20,16)),
+  bottomSheetTheme:const BottomSheetThemeData(backgroundColor:pale,surfaceTintColor:Colors.transparent,
+    modalBackgroundColor:pale,showDragHandle:true,dragHandleColor:Color(0xffc6b8d8),
+    shape:RoundedRectangleBorder(borderRadius:BorderRadius.vertical(top:Radius.circular(26)))),
+  popupMenuTheme:PopupMenuThemeData(color:Colors.white,surfaceTintColor:Colors.transparent,
+    elevation:3,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(16)),
+    textStyle:const TextStyle(color:_dialogHeading,fontSize:15)),
+  snackBarTheme:SnackBarThemeData(behavior:SnackBarBehavior.floating,backgroundColor:const Color(0xff4e3973),
+    contentTextStyle:const TextStyle(color:Colors.white,fontSize:14,height:1.35),
+    actionTextColor:const Color(0xffe4ceff),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(16))));
 class MuseApp extends StatelessWidget {
   const MuseApp({super.key});
   @override Widget build(BuildContext context)=>MaterialApp(
     title:'MUSE',debugShowCheckedModeBanner:false,themeMode:ThemeMode.light,
-    theme:museTheme(),home:const Studio());
+    theme:museTheme(),navigatorObservers:[_museNavigation],home:const Studio());
 }
 class Studio extends StatefulWidget {
   const Studio({super.key});
@@ -125,6 +149,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   @override void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _museNavigation.onReturnHome=presentPendingResults;
     for(final c in [songName,author,prompt,lyrics,custom,lyricTopic,lyricCustom,lyricOutput,idea,themeTopic]) { c.addListener(scheduleDraft); }
     search.addListener(() { if(mounted) setState((){}); });
     indexSub=player.currentIndexStream.listen((i){
@@ -284,10 +309,12 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     unawaited(refreshConnection());
     connectionTimer?.cancel();connectionTimer=Timer.periodic(const Duration(seconds:20),(_){if(mounted&&showingSettings&&appForeground&&(lastCheckedSignature==null||lastCheckedSignature==connectionSignature))unawaited(refreshConnection());});
   }
-  void closeSettings(){connectionTimer?.cancel();if(mounted)setState(()=>showingSettings=false);}
+  void closeSettings(){FocusManager.instance.primaryFocus?.unfocus();connectionTimer?.cancel();if(mounted)setState(()=>showingSettings=false);}
+  void closeCustomCreation(){FocusManager.instance.primaryFocus?.unfocus();if(mounted){setState(()=>customCreation=false);unawaited(saveDraft());}}
+  void presentPendingResults(){if(!mounted||ModalRoute.of(context)?.isCurrent!=true)return;if(completionId!=null){unawaited(presentCompletion());}else{unawaited(presentLyricCompletion());}}
   void connectionEdited(String _){if(mounted)setState((){connectionState='unknown';connectedRoute='';connection='连接地址已修改，请重新连接';});}
   void notify(String text) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    if(mounted){final messenger=ScaffoldMessenger.of(context);messenger.hideCurrentSnackBar();messenger.showSnackBar(SnackBar(content:Text(text),duration:const Duration(seconds:3)));}
   }
   void notifyCreationBusy(){
     if(!mounted)return;
@@ -411,7 +438,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     else{await saveMusicJobs();}
     if(phase=='succeeded'&&mounted){lastFailure=null;await prefs?.remove('last_failure');}
     if(phase=='cancelled'&&mounted&&!taskViewOpen)notify('已取消创作');
-    if(phase=='failed'&&mounted){lastFailure=j;await prefs?.setString('last_failure',jsonEncode(j));if(!taskViewOpen&&appForeground)unawaited(showTask(j));}
+    if(phase=='failed'&&mounted){lastFailure=j;await prefs?.setString('last_failure',jsonEncode(j));if(!taskViewOpen&&appForeground){if(ModalRoute.of(context)?.isCurrent==true){unawaited(showTask(j));}else{notify('这次创作未完成，可在创作记录中查看。');}}}
   }
   Future<void> savePending(Map<String,dynamic> job) async{
     if(job['kind']!='lyrics'){
@@ -844,7 +871,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     return works.where((w)=>w['file'].toString().startsWith('task_${id}_')).firstOrNull;
   }
   Future<void> presentLyricCompletion()async{
-    if(!mounted||!appForeground||taskViewOpen||presentingLyricCompletion||lyricCompletionId==null)return;
+    if(!mounted||!appForeground||taskViewOpen||presentingLyricCompletion||lyricCompletionId==null||ModalRoute.of(context)?.isCurrent!=true)return;
     final id=lyricCompletionId!;
     final record=lyricHistory.where((v)=>historyId(v)==id).firstOrNull;
     if(record==null||historyPhase(record)!='succeeded')return;
@@ -881,7 +908,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     }finally{presentingLyricCompletion=false;}
   }
   Future<void> presentCompletion()async{
-    if(!mounted||!appForeground||taskViewOpen||completionId==null)return;
+    if(!mounted||!appForeground||taskViewOpen||presentingLyricCompletion||completionId==null||ModalRoute.of(context)?.isCurrent!=true)return;
     final job=musicJobs.where((j)=>j['id']==completionId&&j['phase']=='succeeded').firstOrNull;
     if(job==null)return;
     await showTask(job);
@@ -1263,7 +1290,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       } else if (action == 'lyrics') {
         final dir = await getTemporaryDirectory();
         final f = File('${dir.path}/muse_lyrics.txt');
-        await f.writeAsString(w['lyrics']?.toString() ?? '');
+        await f.writeAsString(lyricsForReading(w['lyrics']?.toString()??''));
         await Share.shareXFiles([XFile(f.path)], sharePositionOrigin: origin);
       } else if(action=='cover'){await changeCover(w);}
       else if(action=='author'){await editAuthor(w);}
@@ -1278,9 +1305,9 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       } else if (action == 'delete') {
         if (!mounted) return;
         final yes = await showDialog<bool>(context: context,builder: (ctx)=>AlertDialog(
-          title: const Text('删除这首作品？'), actions: [
+          title: const Text('删除这首作品？'),content:const Text('此版本的音乐将被移除，其他演绎版本仍会保留。'), actions: [
             TextButton(onPressed: ()=>Navigator.pop(ctx,false),child: const Text('取消')),
-            TextButton(onPressed: ()=>Navigator.pop(ctx,true),child: const Text('删除'))]));
+            FilledButton(style:FilledButton.styleFrom(backgroundColor:const Color(0xffb65e72)),onPressed: ()=>Navigator.pop(ctx,true),child: const Text('删除'))]));
         if (yes != true || !mounted) return;
         if(playbackQueue.any((item)=>item['file']==w['file'])){
           await player.stop();playbackQueue=[];playing=null;currentTrack.value=null;
@@ -1559,7 +1586,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Future<void> customSelect<T>(String label,T value,List<T> values,String Function(T) display,ValueChanged<T> onChange)async {
     if(taskActive)return;
     FocusManager.instance.primaryFocus?.unfocus();
-    final next=await showModalBottomSheet<T>(context:context,showDragHandle:true,backgroundColor:Colors.white,
+    final next=await showModalBottomSheet<T>(context:context,isScrollControlled:true,showDragHandle:true,backgroundColor:Colors.white,
       builder:(c)=>SafeArea(child:ListView(shrinkWrap:true,padding:const EdgeInsets.fromLTRB(20,0,20,12),children:[
         Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Text(label,style:TextStyle(fontSize:18,fontWeight:FontWeight.w500,color:heading))),
         for(final v in values)ListTile(title:Text(display(v),style:TextStyle(color:heading)),
@@ -1619,7 +1646,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,
     padding:const EdgeInsets.fromLTRB(20,4,20,12),children:[
       Row(children:[
-        SizedBox(width:48,child:IconButton(tooltip:'返回灵感创作',onPressed:()=>setState(()=>customCreation=false),icon:Icon(Icons.arrow_back_ios_new,size:17,color:heading))),
+        SizedBox(width:48,child:IconButton(tooltip:'返回灵感创作',onPressed:closeCustomCreation,icon:Icon(Icons.arrow_back_ios_new,size:17,color:heading))),
         Expanded(child:Text('自定义创作',textAlign:TextAlign.center,style:TextStyle(fontSize:20,fontWeight:FontWeight.w500,color:heading))),
         SizedBox(width:48,child:TextButton(style:TextButton.styleFrom(padding:EdgeInsets.zero,foregroundColor:muted),onPressed:taskActive?null:newDraft,child:const Text('重置')))
       ]),
@@ -1866,10 +1893,26 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     final versions=works.where((v)=>workGroup(v)==workGroup(w)).toList();
     if(versions.isEmpty)return;
     final oldest=versions.last;
+    bool operating=false;
+    Future<void> detailAction(BuildContext c,VoidCallback refresh,String a,Map<String,dynamic> item)async{
+      if(operating||!c.mounted)return;
+      if(a=='recreate'){
+        if(taskActive){notifyCreationBusy();return;}
+        if(item['draft'] is! Map){notify('这首旧作品缺少原来的创作内容');return;}
+        selected=a;chosen=item;Navigator.pop(c);return;
+      }
+      operating=true;
+      try{await action(a,item,context);if(!c.mounted)return;
+        versions.removeWhere((v)=>!works.contains(v));
+        if(versions.isEmpty){Navigator.pop(c);return;}
+        if(!versions.contains(chosen))chosen=versions.first;
+        refresh();
+      }finally{operating=false;}
+    }
     await Navigator.push<void>(context,MaterialPageRoute(builder:(route)=>StatefulBuilder(builder:(c,refresh)=>Scaffold(
       backgroundColor:pageBg,
       appBar:AppBar(backgroundColor:pageBg,surfaceTintColor:Colors.transparent,centerTitle:true,title:Text('作品详情',style:TextStyle(color:heading,fontSize:18,fontWeight:FontWeight.w500)),leading:IconButton(onPressed:()=>Navigator.pop(c),icon:Icon(Icons.arrow_back_ios_new,color:accent,size:19)),actions:[
-        workMenu(chosen,inDetail:true,onAction:(a){selected=a;Navigator.pop(c);})
+        workMenu(chosen,inDetail:true,onAction:(a)=>unawaited(detailAction(c,()=>refresh((){}),a,chosen)))
       ]),
       body:SafeArea(child:ListView(padding:const EdgeInsets.fromLTRB(20,14,20,24),children:[
         Center(child:LayoutBuilder(builder:(c,box)=>GestureDetector(onTap:()async{await changeCover(chosen);if(c.mounted)refresh((){});},child:SizedBox(width:math.min(box.maxWidth*.80,290.0),height:math.min(box.maxWidth*.80,290.0),child:workCover(chosen))))),
@@ -1887,22 +1930,22 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                 const SizedBox(height:5),Text(workDuration(item)+(identical(item,oldest)?' · 初次创作':''),style:TextStyle(color:muted,fontSize:12))
               ]))),
               versionPlay(item),
-              workMenu(item,inDetail:true,onAction:(a){chosen=item;selected=a;Navigator.pop(c);})
+              workMenu(item,inDetail:true,onAction:(a)=>unawaited(detailAction(c,()=>refresh((){}),a,item)))
             ]))
           ]
         ])),
         const SizedBox(height:16),Text('换一种感觉，重新演绎',style:TextStyle(fontSize:17,fontWeight:FontWeight.w500,color:heading)),const SizedBox(height:12),
-        for(final pair in [[('换个声音','voice',Icons.mic_none),('换种风格','style',Icons.music_note_outlined)],[('修改歌词','lyrics',Icons.edit_note_rounded),('再生成一版','again',Icons.refresh)]])...[
+        for(final pair in [[('换个声音','voice',Icons.mic_none),('换种风格','style',Icons.music_note_outlined)],[('修改歌词','edit_lyrics',Icons.edit_note_rounded),('再生成一版','again',Icons.refresh)]])...[
           Row(children:[for(var i=0;i<pair.length;i++)...[
             if(i>0)const SizedBox(width:8),
             Expanded(child:SizedBox(height:47,child:TextButton.icon(style:TextButton.styleFrom(backgroundColor:Colors.white,foregroundColor:heading,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(15))),onPressed:taskActive?notifyCreationBusy:chosen['draft'] is! Map?null:(){selected=pair[i].$2;Navigator.pop(c);},icon:Icon(pair[i].$3,color:accent,size:18),label:Text(pair[i].$1,style:const TextStyle(fontSize:14)))))
           ]]),const SizedBox(height:8)
         ],
-        Row(children:[Expanded(child:musePrimary('分享作品',Icons.share_outlined,(){selected='share_video';Navigator.pop(c);})),const SizedBox(width:8),Expanded(child:SizedBox(height:54,child:TextButton.icon(style:TextButton.styleFrom(backgroundColor:Colors.white,foregroundColor:accent,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),onPressed:(){selected='export';Navigator.pop(c);},icon:const Icon(Icons.download_outlined,size:19),label:const Text('导出歌曲',style:TextStyle(fontSize:16)))))]),
+        Row(children:[Expanded(child:musePrimary('分享作品',Icons.share_outlined,()=>unawaited(detailAction(c,()=>refresh((){}),'share_video',chosen)))),const SizedBox(width:8),Expanded(child:SizedBox(height:54,child:TextButton.icon(style:TextButton.styleFrom(backgroundColor:Colors.white,foregroundColor:accent,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),onPressed:()=>unawaited(detailAction(c,()=>refresh((){}),'export',chosen)),icon:const Icon(Icons.download_outlined,size:19),label:const Text('导出歌曲',style:TextStyle(fontSize:16)))))]),
       ]))
     ))));
     if(!mounted||selected==null)return;
-    if(['voice','style','lyrics','again'].contains(selected)){await versionAction(chosen,selected!);}
+    if(['voice','style','edit_lyrics','again'].contains(selected)){await versionAction(chosen,selected=='edit_lyrics'?'lyrics':selected!);}
     else{await action(selected!,chosen,context);}
   }
   Widget workRow(Map<String,dynamic> w,{int versions=1})=>Row(children:[
@@ -1999,7 +2042,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     const SizedBox(height:20),
     Center(child:Text('MUSE · 开发测试版',style:TextStyle(color:subtle,fontSize:12))),
   ]);
-  @override Widget build(BuildContext context)=>Scaffold(
+  @override Widget build(BuildContext context)=>PopScope(canPop:!showingSettings&&!(tab==0&&customCreation),onPopInvokedWithResult:(didPop,_){if(didPop)return;if(showingSettings){closeSettings();}else if(tab==0&&customCreation){closeCustomCreation();}},child:Scaffold(
     appBar:!showingSettings&&(tab!=0||customCreation)?null:AppBar(backgroundColor:pageBg,surfaceTintColor:Colors.transparent,toolbarHeight:54,titleSpacing:showingSettings?null:20,leading:showingSettings?IconButton(tooltip:'返回',onPressed:closeSettings,icon:const Icon(Icons.arrow_back_ios_new)):null,title:Row(children:[Container(width:36,height:36,decoration:BoxDecoration(color:purple,borderRadius:BorderRadius.circular(10)),child:Icon(Icons.graphic_eq,color:Colors.white,size:22)),SizedBox(width:9),Text('MUSE',style:TextStyle(fontSize:25,fontWeight:FontWeight.w700,color:heading))]),
       actions:[if(keyboardOpen)IconButton(tooltip:'收起键盘',onPressed:()=>FocusManager.instance.primaryFocus?.unfocus(),icon:Icon(Icons.keyboard_hide_outlined,color:accent)),if(developmentSettings&&!showingSettings)Padding(padding:const EdgeInsets.only(right:6),child:IconButton(tooltip:'设置',onPressed:openSettings,icon:Icon(Icons.settings_outlined,color:accent,size:22)))]),
     body:SafeArea(child:GestureDetector(behavior:HitTestBehavior.translucent,onTap:()=>FocusManager.instance.primaryFocus?.unfocus(),child:Column(children:[
@@ -2016,8 +2059,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                 _MuseHomeIcon(icon:entry.value.$1,size:21,color:tab==entry.key?accent:subtle),
                 SizedBox(height:4),Text(entry.value.$2,style:TextStyle(fontSize:12,fontWeight:FontWeight.w400,color:tab==entry.key?accent:subtle))
               ])))))
-        ]))))))); 
-  @override void dispose(){ WidgetsBinding.instance.removeObserver(this); connectionTimer?.cancel(); remoteAddress.dispose(); draftTimer?.cancel(); author.dispose();lyricTopic.dispose();lyricCustom.dispose();lyricOutput.dispose(); indexSub?.cancel(); durationSaveSub?.cancel(); currentTrack.dispose(); player.dispose(); search.dispose(); adminKey.dispose(); songName.dispose(); idea.dispose();themeTopic.dispose(); prompt.dispose();lyrics.dispose();custom.dispose();address.dispose();token.dispose();super.dispose(); }
+        ])))))))); 
+  @override void dispose(){ _museNavigation.onReturnHome=null;WidgetsBinding.instance.removeObserver(this); connectionTimer?.cancel(); remoteAddress.dispose(); draftTimer?.cancel(); author.dispose();lyricTopic.dispose();lyricCustom.dispose();lyricOutput.dispose(); indexSub?.cancel(); durationSaveSub?.cancel(); currentTrack.dispose(); player.dispose(); search.dispose(); adminKey.dispose(); songName.dispose(); idea.dispose();themeTopic.dispose(); prompt.dispose();lyrics.dispose();custom.dispose();address.dispose();token.dispose();super.dispose(); }
 }
 
 class MuseWave extends StatefulWidget {
