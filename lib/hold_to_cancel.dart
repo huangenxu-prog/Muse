@@ -10,7 +10,7 @@ class HoldToCancel extends StatefulWidget{
   @override State<HoldToCancel> createState()=>_HoldToCancelState();
 }
 class _HoldToCancelState extends State<HoldToCancel> with SingleTickerProviderStateMixin,WidgetsBindingObserver{
-  late final AnimationController progress=AnimationController(vsync:this,duration:const Duration(seconds:5),animationBehavior:AnimationBehavior.preserve);
+  late final AnimationController progress=AnimationController(vsync:this,duration:const Duration(seconds:3),animationBehavior:AnimationBehavior.preserve);
   Timer? deadline;
   int? pointer;
   bool fired=false;
@@ -29,7 +29,7 @@ class _HoldToCancelState extends State<HoldToCancel> with SingleTickerProviderSt
   @override void didChangeAppLifecycleState(AppLifecycleState state){if(state!=AppLifecycleState.resumed&&mounted)_reset();}
   @override Widget build(BuildContext context)=>Semantics(label:'${widget.label}，持续按住后取消',button:true,enabled:widget.enabled,child:Listener(
     behavior:HitTestBehavior.opaque,
-    onPointerDown:(event){if(!widget.enabled||pointer!=null||fired)return;pointer=event.pointer;start=event.localPosition;progress.forward(from:0);deadline=Timer(const Duration(seconds:5),_complete);},
+    onPointerDown:(event){if(!widget.enabled||pointer!=null||fired)return;pointer=event.pointer;start=event.localPosition;progress.forward(from:0);deadline=Timer(const Duration(seconds:3),_complete);},
     onPointerUp:(event){if(event.pointer==pointer)_reset();},
     onPointerCancel:(event){if(event.pointer==pointer)_reset();},
     onPointerMove:(event){if(event.pointer!=pointer)return;final box=context.findRenderObject();if(start==null||(event.localPosition-start!).distance>22||(box is RenderBox&&!(Offset.zero&box.size).contains(event.localPosition)))_reset();},
@@ -43,7 +43,7 @@ class _HoldToCancelState extends State<HoldToCancel> with SingleTickerProviderSt
         child:Row(mainAxisSize:MainAxisSize.min,children:[
         SizedBox(width:18,height:18,child:active?CircularProgressIndicator(value:progress.value,strokeWidth:2,color:color,backgroundColor:color.withValues(alpha:.17)):Icon(Icons.touch_app_outlined,size:17,color:color)),
         const SizedBox(width:7),
-        Text(active?'继续按住 ${(5*(1-progress.value)).ceil()} 秒':widget.label,style:TextStyle(color:color,fontSize:13,fontWeight:FontWeight.w500))
+        Text(active?'继续按住 ${(3*(1-progress.value)).ceil()} 秒':widget.label,style:TextStyle(color:color,fontSize:13,fontWeight:FontWeight.w500))
       ]));
     })
   ));
