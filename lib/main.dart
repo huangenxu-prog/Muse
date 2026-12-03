@@ -593,11 +593,11 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       backgroundColor:pageBg,appBar:AppBar(backgroundColor:pageBg,surfaceTintColor:Colors.transparent,centerTitle:true,title:Text('歌词历史',style:TextStyle(color:heading,fontSize:18,fontWeight:FontWeight.w500)),leading:IconButton(onPressed:()=>Navigator.pop(c),icon:Icon(Icons.arrow_back_ios_new,color:accent,size:19))),
       body:SafeArea(child:StatefulBuilder(builder:(c,refresh)=>StreamBuilder<int>(stream:Stream.periodic(const Duration(seconds:1),(i)=>i),builder:(c,tick){
         return ListView(padding:const EdgeInsets.fromLTRB(20,10,20,24),children:[
-          if(lyricHistory.isEmpty)Padding(padding:const EdgeInsets.all(24),child:Text('还没有创作记录',textAlign:TextAlign.center,style:TextStyle(color:muted))),
+          if(lyricHistory.isEmpty)Padding(padding:const EdgeInsets.all(24),child:Column(children:[Icon(Icons.history,color:subtle,size:36),const SizedBox(height:12),Text('还没有创作记录',textAlign:TextAlign.center,style:TextStyle(color:heading,fontSize:15,fontWeight:FontWeight.w500)),const SizedBox(height:6),Text('每一次灵感，都会在这里留下痕迹。',textAlign:TextAlign.center,style:TextStyle(color:muted,fontSize:13))])),
           for(final item in lyricHistory)Padding(padding:const EdgeInsets.only(bottom:10),child:customCard(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
             Row(children:[
               Expanded(child:Text((item['title']??item['topic']??'未命名').toString(),maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(color:heading,fontSize:16,fontWeight:FontWeight.w500))),
-              Text(historyStatus(item),style:TextStyle(color:historyPhase(item)=='failed'?const Color(0xffb65e72):muted,fontSize:12)),
+              Container(padding:const EdgeInsets.symmetric(horizontal:9,vertical:5),decoration:BoxDecoration(color:historyPhase(item)=='failed'?const Color(0xfff8e9ec):tint,borderRadius:BorderRadius.circular(10)),child:Text(historyStatus(item),style:TextStyle(color:historyPhase(item)=='failed'?const Color(0xffa14e65):muted,fontSize:11,fontWeight:FontWeight.w500))),
             ]),
             const SizedBox(height:5),
             Text(((item['created']??'').toString().replaceFirst('T',' ').split('.').first)+' · '+(item['source']??'AI 写歌词').toString()+(item['retry_of']!=null?' · 再次创作':''),style:TextStyle(color:subtle,fontSize:11)),
@@ -1814,7 +1814,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           leading:IconButton(onPressed:()=>Navigator.pop(c),icon:Icon(Icons.arrow_back_ios_new,color:accent,size:19)),
           title:Text('歌词作品',style:TextStyle(color:heading,fontSize:18,fontWeight:FontWeight.w500)),
           actions:[PopupMenuButton<String>(icon:Icon(Icons.more_horiz,color:accent),onSelected:(v){if(v=='rename'){unawaited(rename());}else if(v=='copy'){unawaited(copy());}else if(v=='edit'){unawaited(modify());}},itemBuilder:(c)=>const [
-            PopupMenuItem(value:'rename',child:Text('修改名称')),PopupMenuItem(value:'edit',child:Text('修改歌词')),PopupMenuItem(value:'copy',child:Text('复制歌词'))])]),
+            PopupMenuItem(value:'rename',child:Row(children:[Icon(Icons.drive_file_rename_outline,color:purple,size:19),SizedBox(width:10),Text('修改名称')])),PopupMenuItem(value:'edit',child:Row(children:[Icon(Icons.edit_outlined,color:purple,size:19),SizedBox(width:10),Text('修改歌词')])),PopupMenuItem(value:'copy',child:Row(children:[Icon(Icons.copy_outlined,color:purple,size:19),SizedBox(width:10),Text('复制歌词')]))])]),
           body:SafeArea(child:ListView(padding:const EdgeInsets.fromLTRB(20,14,20,24),children:[
             Center(child:Container(width:52,height:52,decoration:BoxDecoration(color:tint,borderRadius:BorderRadius.circular(17)),child:const Icon(Icons.edit_note_rounded,color:purple,size:29))),const SizedBox(height:10),
             Row(mainAxisAlignment:MainAxisAlignment.center,children:[
