@@ -85,6 +85,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   String playMode='顺序播放';
   int lastSavedSecond=-1;
   String? previousLyrics;
+  bool aiLyricsSelected=false;
   final prompt = TextEditingController(), lyrics = TextEditingController(),
     custom = TextEditingController(), address = TextEditingController(), remoteAddress=TextEditingController(),
     token = TextEditingController();
@@ -181,7 +182,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       await p.setString('lyric_draft',jsonEncode({'topic':lyricTopic.text,'style':lyricStyle,'custom':lyricCustom.text,'duration':lyricDuration,'lyrics':lyricOutput.text,'emotion':lyricEmotion,'title':lyricTitle,'record_id':lyricRecordId}));
     }
   }
-  Map<String,dynamic> draft()=>{'name':songName.text,'author':author.text,'prompt':prompt.text,'lyrics':lyrics.text,
+  Map<String,dynamic> draft()=>{'name':songName.text,'author':author.text,'prompt':prompt.text,'lyrics':lyrics.text,'ai_lyrics_selected':aiLyricsSelected,
     'custom':custom.text,'style':style,'duration':duration,'voice':voice,'instrumental':instrumental,'group_id':creationGroup,'template_mode':templateMode,'template_id':templateMode?templateId:null,'template_name':templateMode?selectedTemplateStyle:null,'theme_topic':themeTopic.text,'composed_topic':composedTopic,'composed_id':composedId,'chinese_description':chineseDescription};
   void applyDraft(Map<String,dynamic> d) {
     songName.text=d['name']?.toString()??'';
@@ -198,6 +199,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     voice=['自动','男声','女声','男女合唱'].contains(v)?v as String:'自动';
     instrumental=d['instrumental']==true;
     previousLyrics=null;
+    aiLyricsSelected=!instrumental&&d['ai_lyrics_selected']==true;
     creationGroup=d['group_id']?.toString();
     templateMode=d['template_mode']==true;
     templateId=d['template_id']?.toString();
@@ -219,7 +221,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         Expanded(child:TextField(controller:c,maxLines:null,expands:true,textAlignVertical:TextAlignVertical.top,decoration:const InputDecoration(hintText:'输入歌词'))),
         TextButton(onPressed:c.clear,child:const Text('清空歌词'))
       ]))))));
-    if(mounted && value!=null) { lyrics.text=value; await saveDraft(); }
+    if(mounted && value!=null) { setState((){if(value!=lyrics.text)aiLyricsSelected=false;lyrics.text=value;}); await saveDraft(); }
     await Future<void>.delayed(const Duration(milliseconds:350));
     c.dispose();
   }
@@ -526,14 +528,22 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     final st=t==null?resolvedStyle:templateLyricStyle(t,{'lyrics':t['lyrics']});
     await generateLyrics(draftRequest:{'prompt':shortText(topic,500),'style':shortText(st,500),'duration':duration,'voice':voice});
   }
+  void toggleAiLyrics(){
+    if(taskActive){notifyCreationBusy();return;}
+    if(instrumental)return;
+    setState(()=>aiLyricsSelected=!aiLyricsSelected);
+    scheduleDraft();
+  }
   Future<void> startCustom()async{
     if(taskActive){notifyCreationBusy();return;}
+    if(!ready)return;
+    if(!templateMode&&selectedStyles.contains('自定义')&&custom.text.trim().isEmpty){notify('请输入自定义风格');return;}
     if(templateMode&&(composedTopic!=themeTopic.text.trim()||composedId!=templateId||prompt.text.trim().isEmpty)){if(!await prepareComposition())return;}
-    if(!instrumental&&lyrics.text.trim().isEmpty){
+    if(!instrumental&&(aiLyricsSelected||lyrics.text.trim().isEmpty)){
       final t=templateMode?selectedTemplate:null;
       final topic=(templateMode?themeTopic.text:prompt.text).trim();
       if(topic.isEmpty){notify('请输入创作主题');return;}
-      final id=newRequestId();final snapshot=draft()..['resolved_style']=templateMode?'':resolvedStyle;
+      final id=newRequestId();final snapshot=draft()..['resolved_style']=(templateMode?'':resolvedStyle)..['ai_lyrics_selected']=false;
       await generateLyrics(quick:{'id':id,'submitted':false,'server':serverAddress,'lan_host':localTlsHost,'server_generation':museServerGeneration,'kind':'music','created':DateTime.now().toIso8601String(),'description':topic,'name':songName.text.trim().isEmpty?shortText(topic,20):songName.text.trim(),'author':author.text.trim(),'draft':snapshot,'group_id':creationGroup??id,'lyric_style':t==null?resolvedStyle:templateLyricStyle(t,{'lyrics':t['lyrics']})});return;
     }
     await generate();
@@ -662,7 +672,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     }
     FocusManager.instance.primaryFocus?.unfocus();
     if(mounted)setState((){
-      previousLyrics=lyrics.text;lyrics.text=value;
+      previousLyrics=lyrics.text;lyrics.text=value;aiLyricsSelected=false;
       final topic=lyricTopic.text.trim()+(lyricEmotion=='自动'?'':'；情绪：'+lyricEmotion);
       prompt.text=topic;duration=lyricDuration;instrumental=false;creationGroup=null;voice='自动';
       songName.text=lyricTitle.trim();
@@ -785,7 +795,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         if(mounted&&!isTerminal(music))unawaited(monitorMusic(music));
         return;
       }
-      if(job['draft_lyrics']==true){previousLyrics=lyrics.text;lyrics.text=value;}else{lyricOutput.text=value;lyricTitle=shortText(job['description'].toString(),24);lyricRecordId=job['id'].toString();}
+      if(job['draft_lyrics']==true){previousLyrics=lyrics.text;lyrics.text=value;aiLyricsSelected=false;}else{lyricOutput.text=value;lyricTitle=shortText(job['description'].toString(),24);lyricRecordId=job['id'].toString();}
       await saveDraft();
       lyricCompletionId=job['id'].toString();await prefs?.setString('unseen_lyric_completion',lyricCompletionId!);
       await finishJob(job,'succeeded','歌词已生成');
@@ -1516,8 +1526,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     ]);
   Widget createPage()=>customCreation?customPage():ideaPage();
   // Custom creation uses its own compact form controls, leaving other pages unchanged.
-  Widget customField(TextEditingController controller,String hint,{int lines=3,int? limit,EdgeInsets padding=const EdgeInsets.all(13),bool embedded=false}) =>
-    TextField(controller:controller,minLines:lines,maxLines:lines,maxLength:limit,
+  Widget customField(TextEditingController controller,String hint,{int lines=3,int? limit,EdgeInsets padding=const EdgeInsets.all(13),bool embedded=false,ValueChanged<String>? onChanged}) =>
+    TextField(controller:controller,onChanged:onChanged,minLines:lines,maxLines:lines,maxLength:limit,
       enabled:!taskActive,onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),
       textInputAction:lines>1?TextInputAction.newline:TextInputAction.done,
       onSubmitted:(_)=>FocusManager.instance.primaryFocus?.unfocus(),
@@ -1637,7 +1647,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         const SizedBox(height:14),customLabel('创作主题'),
         customCard(Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
           customField(themeTopic,'描述你的主题、故事或此刻的心情……',lines:3,limit:100,embedded:true,padding:const EdgeInsets.symmetric(vertical:7)),
-          Align(alignment:Alignment.centerRight,child:customInlineAction(preparingTemplate?'正在完善…':'智能完善',taskActive?notifyCreationBusy:()=>draftLyricAction(composeFirst:true),icon:Icons.auto_fix_high_outlined))
+          Align(alignment:Alignment.centerRight,child:customInlineAction(preparingTemplate?'正在完善…':'智能完善',taskActive?notifyCreationBusy:()=>unawaited(prepareComposition()),icon:Icons.auto_fix_high_outlined))
         ])),
         const SizedBox(height:14),templatePromptPreview(),
 
@@ -1655,17 +1665,18 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         Text('纯音乐',style:TextStyle(fontSize:14,color:muted)),const SizedBox(width:8),
         SizedBox(width:44,height:32,child:Center(child:Transform.scale(scale:.82,child:CupertinoSwitch(
           value:instrumental,activeTrackColor:accent,inactiveTrackColor:const Color(0xffded8e8),
-          onChanged:taskActive?null:(v)=>setState((){instrumental=v;scheduleDraft();})))))
+          onChanged:taskActive?null:(v)=>setState((){instrumental=v;if(v)aiLyricsSelected=false;scheduleDraft();})))))
       ])),
       if(!instrumental)...[
         customCard(Column(children:[
-          customField(lyrics,templateMode?'根据主题和模板生成专属歌词……':'写下自己的歌词，或者交给 AI……',lines:4,embedded:true,padding:const EdgeInsets.fromLTRB(0,7,0,9)),
+          customField(lyrics,aiLyricsSelected?'开始创作时自动生成歌词……':templateMode?'根据主题和模板生成专属歌词……':'写下自己的歌词，或者交给 AI……',lines:4,embedded:true,padding:const EdgeInsets.fromLTRB(0,7,0,9),onChanged:(_){if(aiLyricsSelected)setState(()=>aiLyricsSelected=false);scheduleDraft();}),
           customDivider(),
           Row(children:[
-            customInlineAction('AI 帮我写',taskActive?notifyCreationBusy:()=>draftLyricAction(),icon:Icons.auto_awesome_outlined),
+            customInlineAction(aiLyricsSelected?'已选 AI 写词':'AI 帮我写',toggleAiLyrics,icon:aiLyricsSelected?Icons.check_circle_outline:Icons.auto_awesome_outlined),
             const Spacer(),customInlineAction('全屏编辑',taskActive?null:editLyrics)
           ]),
-          if(previousLyrics!=null)customInlineAction('撤销替换',taskActive?null:(){setState((){final old=lyrics.text;lyrics.text=previousLyrics!;previousLyrics=old;});})
+          if(aiLyricsSelected)Padding(padding:const EdgeInsets.only(bottom:8),child:Text(lyrics.text.trim().isEmpty?'继续填写演绎方式，点击开始创作后生成歌词。':'开始创作后使用 AI 新歌词，当前歌词暂时保留。',style:TextStyle(color:subtle,fontSize:12))),
+          if(previousLyrics!=null&&previousLyrics!.trim().isNotEmpty)customInlineAction('撤销替换',taskActive?null:(){setState((){final old=lyrics.text;lyrics.text=previousLyrics!;previousLyrics=old;aiLyricsSelected=false;});scheduleDraft();})
         ])),
       ],
       const SizedBox(height:14),customLabel('演绎方式'),
