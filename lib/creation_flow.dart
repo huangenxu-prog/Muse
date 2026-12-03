@@ -7,7 +7,7 @@ Work quickMusicJob(Work lyricJob,String text){
   return {...seed,'draft':d,'payload':AceApi.payload(
     prompt:d['template_mode']==true?resolveCaptionVoice(d['prompt'].toString(),(d['voice']??'自动').toString(),false):d['prompt'].toString(),lyrics:text,instrumental:false,
     duration:d['duration'] as int,voice:({'男声':'male vocals','女声':'female vocals','男女合唱':'male and female duet'}[d['voice']]??'自动'),style:(d['resolved_style']??'').toString()),
-    'phase':'submitting','message':'歌词已完成，准备生成音乐…'};
+    'lyrics_origin':'generated','phase':'submitting','message':'歌词已完成，准备生成音乐…'};
 }
 String workGroup(Work w)=>(w['group_id']??w['file']).toString();
 String workVersion(Work w){
