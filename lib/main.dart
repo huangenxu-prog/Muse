@@ -1393,21 +1393,38 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         final item=track??w;
         final plain=lyricsForReading((item['lyrics']??'').toString());
         final lines=plain.split('\n').where((v)=>v.trim().isNotEmpty).take(3).join('\n');
-        return SafeArea(child:LayoutBuilder(builder:(c,box)=>ListView(padding:const EdgeInsets.fromLTRB(20,16,20,20),children:[
+        return SafeArea(child:Padding(padding:const EdgeInsets.fromLTRB(20,6,20,8),child:Column(children:[
+          Expanded(child:LayoutBuilder(builder:(c,box){
+            final scale=MediaQuery.textScalerOf(c);
+            final titleStyle=TextStyle(fontSize:26,height:1.25,fontWeight:FontWeight.w600,color:heading);
+            final versionStyle=TextStyle(fontSize:14,color:muted);
+            final lyricStyle=TextStyle(fontSize:15,height:1.75,color:muted);
+            double textHeight(String value,TextStyle style,int maxLines){
+              final painter=TextPainter(text:TextSpan(text:value,style:style),textDirection:Directionality.of(c),textScaler:scale,maxLines:maxLines,ellipsis:'…')..layout(maxWidth:box.maxWidth);
+              final height=painter.height;painter.dispose();return height;
+            }
+            final title=item['name'].toString();
+            final version=workVersion(item);
+            final reserve=44.0+textHeight(title,titleStyle,2)+textHeight(version,versionStyle,1)
+              +(plain.isEmpty?textHeight('纯音乐',lyricStyle,1):textHeight(lines,lyricStyle,3)+math.max(40.0,scale.scale(14)*1.5));
+            final diameter=math.min(math.min(box.maxWidth*.85,290.0),math.max(84.0,box.maxHeight-reserve));
+            return SingleChildScrollView(child:ConstrainedBox(constraints:BoxConstraints(minHeight:box.maxHeight),child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
           Center(child:StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,state){
             final spinning=state.data?.playing==true&&state.data?.processingState!=ProcessingState.completed;
-            final diameter=math.min(box.maxWidth*.77,300.0);
-            return SizedBox(width:diameter,height:diameter,child:DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,boxShadow:[BoxShadow(color:heading.withValues(alpha:.12),blurRadius:18,offset:const Offset(0,8))]),child:_VinylRecord(key:ValueKey(item['file']),spinning:spinning,cover:workCover(item,compact:true,showTitle:false))));
+            return SizedBox(key:const ValueKey('muse-player-record'),width:diameter,height:diameter,child:DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,boxShadow:[BoxShadow(color:heading.withValues(alpha:.12),blurRadius:18,offset:const Offset(0,8))]),child:_VinylRecord(key:ValueKey(item['file']),spinning:spinning,cover:workCover(item,compact:true,showTitle:false))));
           })),
-          const SizedBox(height:22),
-          Text(item['name'].toString(),textAlign:TextAlign.center,style:TextStyle(fontSize:26,height:1.25,fontWeight:FontWeight.w600,color:heading)),
-          const SizedBox(height:7),Text(workVersion(item),textAlign:TextAlign.center,style:TextStyle(fontSize:14,color:muted)),
-          const SizedBox(height:25),
-          if(plain.isEmpty)Center(child:Text('纯音乐',style:TextStyle(color:muted)))else...[
-            Text(lines,textAlign:TextAlign.center,style:TextStyle(fontSize:15,height:1.95,color:muted)),
+          const SizedBox(height:14),
+          Text(title,maxLines:2,overflow:TextOverflow.ellipsis,textAlign:TextAlign.center,style:titleStyle),
+          const SizedBox(height:5),Text(version,maxLines:1,overflow:TextOverflow.ellipsis,textAlign:TextAlign.center,style:versionStyle),
+          const SizedBox(height:15),
+          if(plain.isEmpty)Center(child:Text('纯音乐',style:lyricStyle))else...[
+            Text(lines,maxLines:3,overflow:TextOverflow.ellipsis,textAlign:TextAlign.center,style:lyricStyle),
             Center(child:customInlineAction('查看完整歌词',()=>showFullLyrics(ctx,item))),
           ],
-          const SizedBox(height:10),
+          const SizedBox(height:4),
+            ])));
+          })),
+          const SizedBox(height:4),
           StreamBuilder<Duration>(stream:player.positionStream,builder:(c,s){
             final total=player.duration??Duration.zero;
             final pos=s.data??Duration.zero;
@@ -1415,8 +1432,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
               SliderTheme(data:SliderTheme.of(c).copyWith(activeTrackColor:accent,inactiveTrackColor:tint,thumbColor:accent,trackHeight:4,thumbShape:const RoundSliderThumbShape(enabledThumbRadius:6)),child:Slider(value:pos.inMilliseconds.clamp(0,total.inMilliseconds).toDouble(),max:math.max(1,total.inMilliseconds).toDouble(),onChanged:total>Duration.zero?(v)=>player.seek(Duration(milliseconds:v.toInt())):null)),
               Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[Text(clock(pos),style:TextStyle(color:subtle,fontSize:12,fontFeatures:const [ui.FontFeature.tabularFigures()])),Text(clock(total),style:TextStyle(color:subtle,fontSize:12))])]);
           }),
-          const SizedBox(height:10),
-          StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,s)=>Row(mainAxisAlignment:MainAxisAlignment.spaceEvenly,children:[
+          const SizedBox(height:8),
+          StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,s)=>Row(key:const ValueKey('muse-player-controls'),mainAxisAlignment:MainAxisAlignment.spaceEvenly,children:[
             StatefulBuilder(builder:(c,update)=>IconButton(tooltip:playMode,onPressed:()async{
               const modes=['顺序播放','列表循环','随机播放','单曲循环'];await setPlayMode(modes[(modes.indexOf(playMode)+1)%modes.length]);if(c.mounted)update((){});
             },icon:Icon(playMode=='随机播放'?Icons.shuffle:playMode=='单曲循环'?Icons.repeat_one:Icons.repeat,color:muted,size:22))),
