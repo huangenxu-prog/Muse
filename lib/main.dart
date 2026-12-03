@@ -20,8 +20,8 @@ import 'prompt_templates.dart';
 import 'muse_media.dart';
 import 'dart:ui' as ui;
 
-const purple = Color(0xff7546cb);
-const pale = Color(0xfff7f4fc);
+const purple = Color(0xff6e48c2);
+const pale = Color(0xfff5f4fa);
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await JustAudioBackground.init(androidNotificationChannelId:'com.museai.muse.playback',
@@ -88,10 +88,10 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   final player = AudioPlayer();
   SharedPreferences? prefs;
   Color get ink=>const Color(0xff302044);
-  Color get heading=>const Color(0xff40236f);
+  Color get heading=>const Color(0xff3b246a);
   Color get muted=>const Color(0xff8063a8);
   Color get subtle=>const Color(0xff9686aa);
-  Color get tint=>const Color(0xffede5f7);
+  Color get tint=>const Color(0xffece5f5);
   Color get accent=>purple;
   Color get pageBg=>pale;
   Color get panelBg=>Colors.white;
@@ -855,7 +855,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
               const SizedBox(height:12),
             ],
             if(active)...[
-              Text(waitingLine(original['id'].toString()),textAlign:TextAlign.center,style:TextStyle(color:muted,fontSize:14)),const SizedBox(height:18),
+              Text(waitingLine((seed is Map?seed['id']??original['id']:original['id']).toString()),textAlign:TextAlign.center,style:TextStyle(color:muted,fontSize:14)),const SizedBox(height:18),
               Text(clock(DateTime.now().difference(started)),style:TextStyle(fontSize:28,fontWeight:FontWeight.w500,color:accent)),
               const SizedBox(height:3),Text('已用时间',style:TextStyle(color:subtle,fontSize:12)),
               const SizedBox(height:20),
@@ -1140,7 +1140,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           Center(child:StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,state){
             final spinning=state.data?.playing==true&&state.data?.processingState!=ProcessingState.completed;
             final diameter=math.min(box.maxWidth*.77,300.0);
-            return SizedBox(width:diameter,height:diameter,child:_VinylRecord(key:ValueKey(item['file']),spinning:spinning,cover:workCover(item,compact:true)));
+            return SizedBox(width:diameter,height:diameter,child:_VinylRecord(key:ValueKey(item['file']),spinning:spinning,cover:workCover(item,compact:true,showTitle:false)));
           })),
           const SizedBox(height:22),
           Text(item['name'].toString(),textAlign:TextAlign.center,style:TextStyle(fontSize:26,fontWeight:FontWeight.w600,color:heading)),
@@ -1198,16 +1198,45 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     final result=await showDialog<String>(context:context,builder:(c)=>AlertDialog(title:const Text('修改署名'),content:TextFormField(initialValue:value,maxLength:60,onChanged:(v)=>value=v),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('取消')),FilledButton(onPressed:()=>Navigator.pop(c,value.trim()),child:const Text('保存'))]));
     if(result!=null&&mounted){setState(()=>w['author']=result);await persist();}
   }
-  Widget workCover(Map<String,dynamic> w,{bool compact=false}){
+  int coverTheme(Map<String,dynamic> w){
+    final chosen=w['cover_theme'];
+    if(chosen is int&&chosen>=0&&chosen<3)return chosen;
+    final group=workGroup(w);
+    return group.codeUnits.fold<int>(0,(a,b)=>a+b)%3;
+  }
+  Widget workCover(Map<String,dynamic> w,{bool compact=false,bool showTitle=true}){
     final cover=w['cover']?.toString();
-    if(cover!=null&&cover.isNotEmpty)return ClipRRect(borderRadius:BorderRadius.circular(compact?10:15),child:Image.file(File(cover),fit:BoxFit.cover,errorBuilder:(_,e,st)=>_WorkCover(name:w['name'].toString(),author:authorLabel(w),compact:compact)));
-    return _WorkCover(name:w['name'].toString(),author:authorLabel(w),compact:compact);
+    final art=_WorkCover(name:w['name'].toString(),author:authorLabel(w),compact:compact,theme:coverTheme(w),showTitle:showTitle);
+    if(cover!=null&&cover.isNotEmpty)return ClipRRect(borderRadius:BorderRadius.circular(compact?10:15),child:Image.file(File(cover),fit:BoxFit.cover,errorBuilder:(_,e,st)=>art));
+    return art;
   }
   Future<void> changeCover(Map<String,dynamic> w)async{
-    try{final path=await MuseMedia.pickCover(w['file'].toString());if(path!=null&&mounted){setState(()=>w['cover']=path);await persist();}}catch(e){notify('无法更换封面：$e');}
+    final choice=await showModalBottomSheet<int>(context:context,showDragHandle:true,backgroundColor:pageBg,builder:(c)=>SafeArea(child:Padding(padding:const EdgeInsets.fromLTRB(20,8,20,20),child:Column(mainAxisSize:MainAxisSize.min,children:[
+      Text('更换作品封面',style:TextStyle(color:heading,fontSize:19,fontWeight:FontWeight.w500)),
+      const SizedBox(height:18),
+      Row(children:[for(var i=0;i<3;i++)...[
+        if(i>0)const SizedBox(width:10),
+        Expanded(child:InkWell(onTap:()=>Navigator.pop(c,i),child:Column(children:[
+          AspectRatio(aspectRatio:1,child:Container(decoration:BoxDecoration(border:Border.all(color:coverTheme(w)==i&&w['cover']==null?accent:Colors.transparent,width:2),borderRadius:BorderRadius.circular(12)),child:_WorkCover(name:w['name'].toString(),author:authorLabel(w),compact:true,theme:i))),
+          const SizedBox(height:7),Text(['梦幻月夜','山野静谧','暖色暮光'][i],style:TextStyle(fontSize:12,color:muted))
+        ])))
+      ]]),
+      const SizedBox(height:16),
+      SizedBox(width:double.infinity,height:47,child:TextButton.icon(style:TextButton.styleFrom(backgroundColor:Colors.white,foregroundColor:accent,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(15))),onPressed:()=>Navigator.pop(c,3),icon:const Icon(Icons.add_photo_alternate_outlined,size:20),label:const Text('从照片选择')))
+    ]))));
+    if(!mounted||choice==null)return;
+    try{
+      if(choice==3){
+        final path=await MuseMedia.pickCover(w['file'].toString());if(path==null||!mounted)return;
+        setState(()=>w['cover']=path);
+      }else{
+        setState((){w['cover_theme']=choice;w.remove('cover');});
+      }
+      await persist();
+    }catch(e){notify('无法更换封面：$e');}
   }
   Future<void> showShareVideo(Map<String,dynamic> w)async{
-    try{final file=await localFile(w);if(!mounted)return;await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ShareVideoPage(work:w,file:file,cover:workCover(w),previewClip:(start,length)async{
+    try{final file=await localFile(w);if(!mounted)return;await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ShareVideoPage(work:w,file:file,cover:workCover(w),positions:player.positionStream,previewClip:(start,length)async{
       if(playing!=w['file'])await loadQueue(w);
       await player.seek(Duration(milliseconds:(start*1000).round()));unawaited(player.play());
     },stopPreview:()=>player.pause())));}catch(e){notify('无法打开分享页面：$e');}
@@ -1976,27 +2005,62 @@ class _VinylArt extends CustomPainter{
 }
 class _WorkCover extends StatelessWidget{
   final String name,author;
-  final bool compact;
-  const _WorkCover({required this.name,required this.author,this.compact=false});
+  final bool compact,showTitle;
+  final int theme;
+  const _WorkCover({required this.name,required this.author,this.compact=false,this.theme=0,this.showTitle=true});
   @override Widget build(BuildContext context)=>ClipRRect(borderRadius:BorderRadius.circular(compact?10:15),child:Stack(fit:StackFit.expand,children:[
-    const CustomPaint(painter:_WorkCoverArt()),
-    if(!compact)Padding(padding:const EdgeInsets.all(14),child:Column(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[
-      const Text('MUSE',style:TextStyle(color:Color(0xffe0d3ee),fontSize:10,letterSpacing:4)),
-      Text(name,textAlign:TextAlign.center,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white,fontSize:21,fontWeight:FontWeight.w500,letterSpacing:2)),
-      Text('$author · AI 辅助创作',textAlign:TextAlign.center,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Color(0xffe0d3ee),fontSize:10))
+    CustomPaint(painter:_WorkCoverArt(theme:theme,compact:compact)),
+    if(compact&&showTitle)Align(alignment:Alignment.bottomCenter,child:Padding(padding:const EdgeInsets.fromLTRB(4,0,4,13),child:Text(name,textAlign:TextAlign.center,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white,fontSize:8)))),
+    if(!compact)Padding(padding:const EdgeInsets.fromLTRB(12,20,12,18),child:Column(children:[
+      const Text('MUSE ORIGINAL',style:TextStyle(color:Color(0xffe6daed),fontSize:10,letterSpacing:3)),
+      const Spacer(flex:3),
+      Text(name,textAlign:TextAlign.center,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white,fontSize:24,fontWeight:FontWeight.w400,letterSpacing:3)),
+      if(author!='未署名')...[
+        const SizedBox(height:8),Text(author,textAlign:TextAlign.center,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Color(0xffe6daed),fontSize:11,letterSpacing:2))
+      ],
+      const Spacer(flex:5),
+      const Text('我的音乐作品',textAlign:TextAlign.center,style:TextStyle(color:Color(0xffe6daed),fontSize:12,letterSpacing:2))
     ]))
   ]));
 }
 class _WorkCoverArt extends CustomPainter{
-  const _WorkCoverArt();
+  final int theme;final bool compact;
+  const _WorkCoverArt({this.theme=0,this.compact=false});
   @override void paint(Canvas canvas,Size size){
     final w=size.width,h=size.height,rect=Offset.zero&size;
-    canvas.drawRect(rect,Paint()..shader=const LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[Color(0xff282039),Color(0xff88739f)]).createShader(rect));
-    canvas.drawCircle(Offset(w*.74,h*.24),w*.11,Paint()..color=const Color(0xffd8cec1));
-    canvas.drawPath(Path()..moveTo(0,h*.64)..lineTo(w*.25,h*.40)..lineTo(w*.49,h*.67)..lineTo(w*.73,h*.46)..lineTo(w,h*.67)..lineTo(w,h)..lineTo(0,h)..close(),Paint()..color=const Color(0xff54465f));
-    canvas.drawPath(Path()..moveTo(0,h*.79)..lineTo(w*.30,h*.62)..lineTo(w*.60,h*.86)..lineTo(w*.83,h*.70)..lineTo(w,h*.82)..lineTo(w,h)..lineTo(0,h)..close(),Paint()..color=const Color(0xff342943));
+    final colors=[
+      [const Color(0xff27213b),const Color(0xff887992),const Color(0xff292737)],
+      [const Color(0xff354a44),const Color(0xff708c7b),const Color(0xff30383a)],
+      [const Color(0xff714f4c),const Color(0xffb28c78),const Color(0xff3c303a)]
+    ][theme.clamp(0,2).toInt()];
+    final moon=theme==1?const Color(0xffe2e2c9):const Color(0xffead8c7);
+    canvas.drawRect(rect,Paint()..shader=LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:colors).createShader(rect));
+    canvas.drawCircle(Offset(w*.75,h*.24),w*.105,Paint()..color=moon);
+    if(compact){
+      canvas.drawPath(Path()..moveTo(0,h*.63)..lineTo(w*.26,h*.38)..lineTo(w*.50,h*.63)..lineTo(w*.76,h*.47)..lineTo(w,h*.68)..lineTo(w,h)..lineTo(0,h)..close(),Paint()..color=colors[2].withValues(alpha:.66));
+      canvas.drawPath(Path()..moveTo(0,h*.80)..lineTo(w*.27,h*.61)..lineTo(w*.55,h*.80)..lineTo(w*.80,h*.65)..lineTo(w,h*.77)..lineTo(w,h)..lineTo(0,h)..close(),Paint()..color=colors[2]);
+      return;
+    }
+    final star=Paint()..color=const Color(0xfff0e2e7).withValues(alpha:.50);
+    for(var i=0;i<21;i++){
+      final x=w*((i*37+11)%97)/100,y=h*(.17+((i*13)%27)/100);
+      canvas.drawCircle(Offset(x,y),i%5==0?1.0:.5,star);
+    }
+    canvas.drawPath(Path()..moveTo(0,h*.49)..lineTo(w*.18,h*.40)..lineTo(w*.32,h*.47)..lineTo(w*.49,h*.43)..lineTo(w*.64,h*.50)..lineTo(w,h*.44)..lineTo(w,h*.57)..lineTo(0,h*.57)..close(),Paint()..color=colors[2].withValues(alpha:.58));
+    final water=Rect.fromLTRB(0,h*.51,w,h);
+    canvas.drawRect(water,Paint()..shader=LinearGradient(begin:Alignment.topCenter,end:Alignment.bottomCenter,colors:[colors[1].withValues(alpha:.34),colors[2]]).createShader(water));
+    final ripples=Paint()..style=PaintingStyle.stroke..color=const Color(0xffe4d4df).withValues(alpha:.21)..strokeWidth=.8..strokeCap=StrokeCap.round;
+    for(var i=0;i<24;i++){
+      final x=w*((i*39)%91)/100,y=h*(.54+i*.014),dx=w*(.055+((i*11)%14)/100);
+      canvas.drawPath(Path()..moveTo(x,y)..quadraticBezierTo(x+dx*.5,y-h*.007,math.min(w,x+dx),y),ripples);
+    }
+    for(var i=0;i<12;i++){
+      final y=h*(.52+i*.022),dx=w*(.02+i*.013);
+      canvas.drawLine(Offset(w*.75-dx/2,y),Offset(w*.75+dx/2,y),ripples);
+    }
+    canvas.drawPath(Path()..moveTo(0,h*.86)..cubicTo(w*.16,h*.70,w*.30,h*.87,w*.44,h*.90)..cubicTo(w*.64,h*.96,w*.88,h*.89,w,h*.86)..lineTo(w,h)..lineTo(0,h)..close(),Paint()..color=const Color(0xff242132));
   }
-  @override bool shouldRepaint(covariant _WorkCoverArt oldDelegate)=>false;
+  @override bool shouldRepaint(covariant _WorkCoverArt old)=>theme!=old.theme||compact!=old.compact;
 }
 
 class _ResultWaveArt extends CustomPainter{
