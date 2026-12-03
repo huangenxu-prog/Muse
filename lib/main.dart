@@ -974,7 +974,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           ]),
           if(running&&job?['phase']!='retry')...[const SizedBox(height:9),ClipRRect(borderRadius:BorderRadius.circular(4),
             child:LinearProgressIndicator(minHeight:3,color:accent.withValues(alpha:.7),backgroundColor:tint,semanticsLabel:'创作状态动画'))]
-        ])),polish:false));
+        ]))),polish:false));
     });
   }
   final _audioSamples=<String,Future<List<double>>>{};
