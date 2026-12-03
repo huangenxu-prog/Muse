@@ -260,7 +260,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         if(old!=null && mounted)await loadQueue(old,position:Duration(milliseconds:p.getInt('last_position')??0));
       }catch(_){}
       if(job!=null && job['kind']!='lyrics'){await saveMusicJobs();await p.remove('pending_task');}
-      if(pending!=null){upsertLyricAttempt(pending!);await persistLyricHistory();}
+      if(pending!=null){final restored=pending!;upsertLyricAttempt(restored);await persistLyricHistory();if(isTerminal(restored))await clearPending();}
       if(mounted){
         unawaited(refreshTemplates());
         final handoff=pending?['quick_music'];
@@ -403,7 +403,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if(!await p.setString('lyric_history',jsonEncode(lyricHistory)))throw Exception('无法保存歌词历史');
   }
   Future<void> finishJob(Map<String,dynamic> j,String phase,String message)async{
-    if(isTerminal(j)&&j['phase']!=phase)return;
+    if(isTerminal(j))return;
     updateJob(j,message,phase:phase);
     if(j['kind']=='lyrics'){upsertLyricAttempt(j);await persistLyricHistory();if(pending?['id']==j['id'])await clearPending();}
     else{await saveMusicJobs();}
@@ -787,9 +787,9 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       }
       if(job['draft_lyrics']==true){previousLyrics=lyrics.text;lyrics.text=value;}else{lyricOutput.text=value;lyricTitle=shortText(job['description'].toString(),24);lyricRecordId=job['id'].toString();}
       await saveDraft();
-      if(job['draft_lyrics']!=true){lyricCompletionId=job['id'].toString();await prefs?.setString('unseen_lyric_completion',lyricCompletionId!);}
+      lyricCompletionId=job['id'].toString();await prefs?.setString('unseen_lyric_completion',lyricCompletionId!);
       await finishJob(job,'succeeded','歌词已生成');
-      if(mounted&&!taskViewOpen){if(job['draft_lyrics']==true){notify('歌词已生成');}else{unawaited(presentLyricCompletion());}}return;
+      if(mounted&&!taskViewOpen)unawaited(presentLyricCompletion());return;
     }
     updateJob(job,'正在保存作品…',phase:'saving');
     final dir = await getApplicationDocumentsDirectory();
@@ -834,13 +834,39 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     return works.where((w)=>w['file'].toString().startsWith('task_${id}_')).firstOrNull;
   }
   Future<void> presentLyricCompletion()async{
-    if(!mounted||!appForeground||taskViewOpen||lyricResultOpen||presentingLyricCompletion||lyricCompletionId==null)return;
-    if(ModalRoute.of(context)?.isCurrent!=true){notify('歌词已生成，可在 AI 写歌词中查看');return;}
+    if(!mounted||!appForeground||taskViewOpen||presentingLyricCompletion||lyricCompletionId==null)return;
+    final id=lyricCompletionId!;
+    final record=lyricHistory.where((v)=>historyId(v)==id).firstOrNull;
+    if(record==null||historyPhase(record)!='succeeded')return;
+    final isDraft=record['source']=='自定义创作';
     presentingLyricCompletion=true;
     try{
-      if(lyricOutput.text.trim().isEmpty)return;
-      setState((){tab=2;showingSettings=false;customCreation=false;});
-      lyricCompletionId=null;await prefs?.remove('unseen_lyric_completion');
+      final view=await showDialog<bool>(context:context,barrierDismissible:false,builder:(c)=>PopScope(canPop:false,child:Dialog(
+        backgroundColor:pageBg,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(24)),child:Padding(padding:const EdgeInsets.fromLTRB(22,26,22,16),child:Column(mainAxisSize:MainAxisSize.min,children:[
+          Container(width:64,height:64,decoration:BoxDecoration(color:tint,shape:BoxShape.circle),child:Icon(Icons.check_circle_outline,color:accent,size:38)),
+          const SizedBox(height:18),Text('歌词创作完成',textAlign:TextAlign.center,style:TextStyle(color:heading,fontSize:23,fontWeight:FontWeight.w600)),
+          const SizedBox(height:10),Text((record['title']??'我的歌词').toString(),maxLines:2,overflow:TextOverflow.ellipsis,textAlign:TextAlign.center,style:TextStyle(color:muted,fontSize:16)),
+          const SizedBox(height:8),Text(isDraft?'歌词已填入创作页面，并保存至历史。':'你的歌词已自动保存，可以查看或继续创作。',textAlign:TextAlign.center,style:TextStyle(color:subtle,fontSize:13)),
+          const SizedBox(height:24),musePrimary(isDraft?'返回创作':'查看歌词',Icons.arrow_forward,()=>Navigator.pop(c,true)),
+          TextButton(onPressed:()=>Navigator.pop(c,false),child:Text('稍后查看',style:TextStyle(color:muted)))
+        ]))
+      )));
+      if(!mounted)return;
+      if(lyricCompletionId==id){lyricCompletionId=null;await prefs?.remove('unseen_lyric_completion');}
+      if(view!=true||!mounted)return;
+      if(taskActive&&currentJob!=null){notifyCreationBusy();return;}
+      Navigator.of(context).popUntil((route)=>route.isFirst);
+      if(isDraft){setState((){tab=0;showingSettings=false;customCreation=true;});return;}
+      setState((){
+        tab=2;showingSettings=false;customCreation=false;
+        lyricTopic.text=(record['topic']??'').toString();lyricOutput.text=(record['lyrics']??'').toString();
+        lyricTitle=(record['title']??'').toString();lyricRecordId=id;
+        lyricStyle=(record['style']??'自动').toString();lyricEmotion=(record['emotion']??'自动').toString();
+        lyricCustom.text=(record['custom']??'').toString();
+        if([15,30,60,120,180,300].contains(record['duration']))lyricDuration=record['duration'] as int;
+      });
+      await saveDraft();
+      await WidgetsBinding.instance.endOfFrame;
       if(mounted)await showLyricResult();
     }finally{presentingLyricCompletion=false;}
   }
@@ -958,8 +984,6 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
             WidgetsBinding.instance.addPostFrameCallback((_){
               if(!ctx.mounted||ModalRoute.of(ctx)?.isCurrent!=true){terminalExitScheduled=false;return;}
               if(job['phase']=='cancelled'){notify('已取消创作');}
-              else if(job['draft_lyrics']==true){notify('歌词已生成');}
-              else{viewLyrics=true;}
               Navigator.pop(ctx);
             });
           }
@@ -1077,7 +1101,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     }else if(continueMusic||viewLyrics){
       Navigator.of(context).popUntil((route)=>route.isFirst);
       setState((){tab=viewLyrics?2:0;customCreation=false;showingSettings=false;});
-      if(viewLyrics&&lyricOutput.text.trim().isNotEmpty){lyricCompletionId=null;await prefs?.remove('unseen_lyric_completion');if(mounted)await showLyricResult();}
+      if(viewLyrics&&lyricCompletionId==null&&lyricOutput.text.trim().isNotEmpty&&mounted)await showLyricResult();
     }
     if(mounted&&completionId!=null&&displayedId==null)WidgetsBinding.instance.addPostFrameCallback((_)=>presentCompletion());
     if(mounted&&lyricCompletionId!=null)WidgetsBinding.instance.addPostFrameCallback((_)=>presentLyricCompletion());
