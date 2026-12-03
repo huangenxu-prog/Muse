@@ -169,7 +169,7 @@ private enum MuseMedia {
           // Dynamic lyrics remain disabled until real timed lyrics are available.
           let attrs: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName("HelveticaNeue" as CFString, 23, nil),
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(red: 0.88, green: 0.83, blue: 0.92, alpha: 0.90)
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): UIColor(red: 0.88, green: 0.83, blue: 0.92, alpha: 0.90).cgColor
           ]
           let label = NSAttributedString(string: clock(absolute) + " / " + clock(info.duration), attributes: attrs)
           let line = CTLineCreateWithAttributedString(label)
