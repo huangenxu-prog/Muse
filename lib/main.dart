@@ -286,6 +286,12 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   void notify(String text) {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
+  void notifyCreationBusy(){
+    if(!mounted)return;
+    final messenger=ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(content:const Text('当前已有创作任务，请完成或取消后再开始新的创作。'),duration:const Duration(seconds:4),action:currentJob==null?null:SnackBarAction(label:'查看进度',onPressed:()=>unawaited(showTask()))));
+  }
   Future<void> persist() async {
     if (!await (prefs ?? await SharedPreferences.getInstance()).setString('works', jsonEncode(works))) { throw Exception('无法保存作品记录'); }
   }
@@ -475,7 +481,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     finally{if(mounted)setState(()=>preparingTemplate=false);}
   }
   Future<void> draftLyricAction({bool composeFirst=false})async{
-    if(taskActive)return;
+    if(taskActive){notifyCreationBusy();return;}
     if(templateMode&&(composeFirst||composedTopic!=themeTopic.text.trim()||composedId!=templateId)){if(!await prepareComposition())return;}
     if(!mounted||taskActive||instrumental)return;
     final t=templateMode?selectedTemplate:null;
@@ -486,7 +492,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     await generateLyrics(draftRequest:{'prompt':shortText(topic,500),'style':shortText(st,500),'duration':duration,'voice':voice});
   }
   Future<void> startCustom()async{
-    if(taskActive)return;
+    if(taskActive){notifyCreationBusy();return;}
     if(templateMode&&(composedTopic!=themeTopic.text.trim()||composedId!=templateId||prompt.text.trim().isEmpty)){if(!await prepareComposition())return;}
     if(!instrumental&&lyrics.text.trim().isEmpty){
       final t=templateMode?selectedTemplate:null;
@@ -519,7 +525,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
 
   Future<void> generateIdea() async {
     FocusManager.instance.primaryFocus?.unfocus();
-    if(taskActive||!ready)return;
+    if(taskActive){notifyCreationBusy();return;}if(!ready)return;
     final text=idea.text.trim();
     if(text.isEmpty){notify('先写下一点创作灵感');return;}
     final id=newRequestId();
@@ -538,7 +544,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   }
   Future<void> generateLyrics({Map<String,dynamic>? quick,Map<String,dynamic>? draftRequest}) async {
     FocusManager.instance.primaryFocus?.unfocus();
-    if(taskActive||!ready)return;
+    if(taskActive){notifyCreationBusy();return;}if(!ready)return;
     if(quick==null&&draftRequest==null&&lyricTopic.text.trim().isEmpty){notify('请输入创作主题');return;}
     if(quick==null&&draftRequest==null&&lyricStyle=='自定义'&&lyricCustom.text.trim().isEmpty){notify('请输入歌词风格');return;}
     if(!connectionConfigured){openSettings();notify('请先设置服务器');return;}
@@ -568,7 +574,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Future<void> useLyrics()async{
     final value=lyricOutput.text.trim();
     if(value.isEmpty)return;
-    if(taskActive){notify('请先结束当前任务');return;}
+    if(taskActive){notifyCreationBusy();return;}
     if((lyrics.text.trim().isNotEmpty&&lyrics.text.trim()!=value)||(prompt.text.trim().isNotEmpty&&prompt.text.trim()!=lyricTopic.text.trim())){
       final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('为这首歌词谱曲？'),content:const Text('将继承歌词主题和时长，更新当前创作草稿；已保存的作品不受影响。'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('取消')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('替换'))]));
       if(yes!=true||!mounted)return;
@@ -588,7 +594,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   }
   Future<void> generate() async {
     FocusManager.instance.primaryFocus?.unfocus();
-    if(taskActive||!ready)return;
+    if(taskActive){notifyCreationBusy();return;}if(!ready)return;
     if (prompt.text.trim().isEmpty) { notify('请输入音乐描述'); return; }
     if (!instrumental && lyrics.text.trim().isEmpty) { notify('请输入或粘贴歌词，纯音乐请开启纯音乐开关'); return; }
     if (!connectionConfigured) { openSettings(); notify('请先设置服务器'); return; }
@@ -1135,7 +1141,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       } else if (action == 'detail') {
         await showPlayer(w);
       } else if (action == 'recreate') {
-        if(taskActive) { notify('请先结束当前任务'); return; }
+        if(taskActive) { notifyCreationBusy(); return; }
         final d=w['draft']; if(d is! Map) { notify('此旧作品没有保存完整创作参数'); return; }
         setState(() { applyDraft(Map<String,dynamic>.from(d)); creationGroup=workGroup(w); songName.text=w['name'].toString(); customCreation=true; tab=0; }); await saveDraft();
       } else if (action == 'lyrics') {
@@ -1261,7 +1267,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     ]));
   }
   Future<void> handleFailedJob(Map<String,dynamic> job,{required bool retry})async{
-    if(taskActive){notify('请先结束当前任务');return;}
+    if(taskActive){notifyCreationBusy();return;}
     final quick=job['quick_music'];final d=job['draft']??(quick is Map?quick['draft']:null);
     if(d is Map){setState((){applyDraft(Map<String,dynamic>.from(d));tab=0;customCreation=true;});await saveDraft();if(retry){if(quick is Map){final q=Map<String,dynamic>.from(quick)..['id']=newRequestId()..['submitted']=false;await generateLyrics(quick:q);}else{await generate();}}}
     else if(job['kind']=='lyrics'){final p=Map<String,dynamic>.from(job['payload'] as Map);if(job['draft_lyrics']==true){setState((){tab=0;customCreation=true;});if(retry)await generateLyrics(draftRequest:p);}else{setState((){tab=2;lyricTopic.text=p['prompt'].toString();});if(retry)await generateLyrics();}}
@@ -1367,7 +1373,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     const tones=[Color(0xff624588),Color(0xffa65c83),Color(0xff557b65),Color(0xff927146)];
     final color=tones[index];
     return Material(color:backgrounds[index],borderRadius:BorderRadius.circular(18),child:InkWell(
-      borderRadius:BorderRadius.circular(18),onTap:taskActive?null:(){
+      borderRadius:BorderRadius.circular(18),onTap:taskActive?notifyCreationBusy:(){
         idea.text=item.$4;FocusManager.instance.primaryFocus?.unfocus();
       },child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         _MuseHomeIcon(icon:item.$3,color:color,size:21),const SizedBox(height:11),
@@ -1389,7 +1395,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           const SizedBox(height:3),
           Row(children:[Expanded(child:Text('一句话开始创作',style:TextStyle(fontSize:13,color:muted))),
             ValueListenableBuilder<TextEditingValue>(valueListenable:idea,builder:(c,value,_)=>IconButton.filled(
-              tooltip:'开始灵感创作',onPressed:taskActive||!ready||value.text.trim().isEmpty?null:generateIdea,
+              tooltip:'开始灵感创作',onPressed:taskActive?notifyCreationBusy:!ready||value.text.trim().isEmpty?null:generateIdea,
               style:IconButton.styleFrom(backgroundColor:accent,foregroundColor:Colors.white,disabledBackgroundColor:accent,disabledForegroundColor:Colors.white,minimumSize:const Size(40,40),maximumSize:const Size(40,40),padding:EdgeInsets.zero,tapTargetSize:MaterialTapTargetSize.shrinkWrap),icon:const Icon(Icons.arrow_upward_rounded,size:20)))])
         ])),
       const SizedBox(height:10),
@@ -1525,7 +1531,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         const SizedBox(height:14),customLabel('创作主题'),
         customCard(Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
           customField(themeTopic,'描述你的主题、故事或此刻的心情……',lines:3,limit:100,embedded:true,padding:const EdgeInsets.symmetric(vertical:7)),
-          Align(alignment:Alignment.centerRight,child:customInlineAction(preparingTemplate?'正在完善…':'智能完善',taskActive?null:()=>draftLyricAction(composeFirst:true),icon:Icons.auto_fix_high_outlined))
+          Align(alignment:Alignment.centerRight,child:customInlineAction(preparingTemplate?'正在完善…':'智能完善',taskActive?notifyCreationBusy:()=>draftLyricAction(composeFirst:true),icon:Icons.auto_fix_high_outlined))
         ])),
         const SizedBox(height:14),templatePromptPreview(),
 
@@ -1550,7 +1556,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           customField(lyrics,templateMode?'根据主题和模板生成专属歌词……':'写下自己的歌词，或者交给 AI……',lines:4,embedded:true,padding:const EdgeInsets.fromLTRB(0,7,0,9)),
           customDivider(),
           Row(children:[
-            customInlineAction('AI 帮我写',taskActive?null:()=>draftLyricAction(),icon:Icons.auto_awesome_outlined),
+            customInlineAction('AI 帮我写',taskActive?notifyCreationBusy:()=>draftLyricAction(),icon:Icons.auto_awesome_outlined),
             const Spacer(),customInlineAction('全屏编辑',taskActive?null:editLyrics)
           ]),
           if(previousLyrics!=null)customInlineAction('撤销替换',taskActive?null:(){setState((){final old=lyrics.text;lyrics.text=previousLyrics!;previousLyrics=old;});})
@@ -1587,7 +1593,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         style:FilledButton.styleFrom(backgroundColor:accent,foregroundColor:Colors.white,
           disabledBackgroundColor:accent.withValues(alpha:.65),disabledForegroundColor:Colors.white,
           shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),
-        onPressed:currentJob!=null?()=>showTask():taskActive||!ready?null:startCustom,
+        onPressed:currentJob!=null?()=>showTask():taskActive?notifyCreationBusy:!ready?null:startCustom,
         child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[
           const _MuseHomeIcon(icon:Icons.auto_awesome_outlined,color:Colors.white,size:20),
           const SizedBox(width:7),Text(taskActive?'查看创作进度':'开始创作',style:const TextStyle(fontSize:16,fontWeight:FontWeight.w500))
@@ -1627,7 +1633,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       customDivider(),
       customOption(Icons.schedule,'适用歌曲时长',customDurationLabel(lyricDuration),taskActive?null:()=>customSelect<int>('适用歌曲时长',lyricDuration,[15,30,60,120,180,300],customDurationLabel,(v)=>setState((){lyricDuration=v;scheduleDraft();})))
     ])),
-    const SizedBox(height:14),musePrimary(pending!=null?'查看创作进度':'开始写歌词',Icons.draw_outlined,pending!=null?()=>showTask():taskActive||!ready?null:()=>generateLyrics()),
+    const SizedBox(height:14),musePrimary(pending!=null?'查看创作进度':'开始写歌词',Icons.draw_outlined,pending!=null?()=>showTask():taskActive?notifyCreationBusy:!ready?null:()=>generateLyrics()),
     ValueListenableBuilder<TextEditingValue>(valueListenable:lyricOutput,builder:(c,v,_)=>v.text.trim().isEmpty?const SizedBox.shrink():Center(child:customInlineAction('查看歌词作品',taskActive?null:showLyricResult)))
   ]);
   Future<void> saveLyricResult()async{
@@ -1670,11 +1676,11 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
             customCard(SizedBox(width:double.infinity,child:Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:12),child:SelectableText(content,textAlign:TextAlign.center,style:TextStyle(fontSize:16,height:2,color:heading))))),
             const SizedBox(height:12),Row(children:[
               Expanded(child:museActionCard('修改歌词',Icons.edit_outlined,taskActive?null:modify)),
-              const SizedBox(width:8),Expanded(child:museActionCard('重新写一版',Icons.refresh,taskActive?null:(){next='again';Navigator.pop(c);})),
+              const SizedBox(width:8),Expanded(child:museActionCard('重新写一版',Icons.refresh,taskActive?notifyCreationBusy:(){next='again';Navigator.pop(c);})),
               const SizedBox(width:8),Expanded(child:museActionCard('复制歌词',Icons.copy_outlined,copy))
             ]),
             const SizedBox(height:12),
-            Material(color:accent,borderRadius:BorderRadius.circular(18),child:InkWell(borderRadius:BorderRadius.circular(18),onTap:taskActive?null:(){next='music';Navigator.pop(c);},child:Padding(padding:const EdgeInsets.symmetric(vertical:16,horizontal:8),child:Column(children:[
+            Material(color:accent,borderRadius:BorderRadius.circular(18),child:InkWell(borderRadius:BorderRadius.circular(18),onTap:taskActive?notifyCreationBusy:(){next='music';Navigator.pop(c);},child:Padding(padding:const EdgeInsets.symmetric(vertical:16,horizontal:8),child:Column(children:[
               const Row(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(Icons.music_note_outlined,color:Colors.white,size:21),SizedBox(width:5),Text('把它变成一首歌',style:TextStyle(color:Colors.white,fontSize:17))]),
               const SizedBox(height:6),Text('携带歌词与创作风格，进入音乐创作',textAlign:TextAlign.center,style:TextStyle(color:Colors.white.withValues(alpha:.8),fontSize:12))
             ])))),
@@ -1692,7 +1698,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   String workDuration(Map<String,dynamic> w){final n=w['duration'];return n is num&&n.isFinite&&n>=0?clock(Duration(seconds:n.round())):'—';}
   bool isInstrumentalWork(Map<String,dynamic> w){final t=(w['lyrics']??'').toString().trim().toLowerCase();return t.isEmpty||t=='[instrumental]'||t=='[inst]';}
   Future<void> versionAction(Map<String,dynamic> w,String type)async{
-    if(taskActive){notify('请先结束当前任务');return;}
+    if(taskActive){notifyCreationBusy();return;}
     final old=w['draft'];
     if(old is! Map){notify('旧作品没有保存完整创作参数');return;}
     final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('创作新的版本'),content:const Text('将使用这首作品的创作参数，替换当前编辑草稿。原作品不会被覆盖。'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('取消')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('继续'))]));
@@ -1772,7 +1778,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         for(final pair in [[('换个声音','voice',Icons.mic_none),('换种风格','style',Icons.music_note_outlined)],[('修改歌词','lyrics',Icons.edit_note_rounded),('再生成一版','again',Icons.refresh)]])...[
           Row(children:[for(var i=0;i<pair.length;i++)...[
             if(i>0)const SizedBox(width:8),
-            Expanded(child:SizedBox(height:47,child:TextButton.icon(style:TextButton.styleFrom(backgroundColor:Colors.white,foregroundColor:heading,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(15))),onPressed:taskActive||chosen['draft'] is! Map?null:(){selected=pair[i].$2;Navigator.pop(c);},icon:Icon(pair[i].$3,color:accent,size:18),label:Text(pair[i].$1,style:const TextStyle(fontSize:14)))))
+            Expanded(child:SizedBox(height:47,child:TextButton.icon(style:TextButton.styleFrom(backgroundColor:Colors.white,foregroundColor:heading,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(15))),onPressed:taskActive?notifyCreationBusy:chosen['draft'] is! Map?null:(){selected=pair[i].$2;Navigator.pop(c);},icon:Icon(pair[i].$3,color:accent,size:18),label:Text(pair[i].$1,style:const TextStyle(fontSize:14)))))
           ]]),const SizedBox(height:8)
         ],
         Row(children:[Expanded(child:musePrimary('分享作品',Icons.share_outlined,(){selected='share_video';Navigator.pop(c);})),const SizedBox(width:8),Expanded(child:SizedBox(height:54,child:TextButton.icon(style:TextButton.styleFrom(backgroundColor:Colors.white,foregroundColor:accent,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),onPressed:(){selected='export';Navigator.pop(c);},icon:const Icon(Icons.download_outlined,size:19),label:const Text('导出歌曲',style:TextStyle(fontSize:16)))))]),
