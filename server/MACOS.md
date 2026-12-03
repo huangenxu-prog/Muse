@@ -18,3 +18,11 @@ Add --llama-server /actual/path/llama-server --lyrics-model /actual/path/Qwen2.5
 6. Rollback: stop the new launcher with Ctrl-C, restart the previous ACE-Step service using its original command; leave Caddy and the CA unchanged. No data deletion. Install a LaunchAgent and graphical manager only after the foreground gateway and inference tests pass.
 
 Note: CI tests the gateway contract with mocked inference, not M1 model inference. The official API version on the user's machine may differ; capture the actual health JSON and engine log (redact secrets) if a child fails. 
+
+## Native MUSE Server manager (Apple Silicon)
+
+Download the MUSE-Server-macOS-arm64 artifact after CI succeeds, unzip the inner ZIP, place MUSE Server.app in Applications. This is an ad-hoc signed development app, not notarized. In Settings, verify the actual Python, ACE-Step root, API key file, llama-server and GGUF model paths. Select the existing public root certificate (root.crt) for the optional HTTPS check. No key values are entered or copied into the app, only local file paths.
+
+The manager can monitor an already running MUSE gateway without taking it over. Do not stop a running external gateway until WorkBuddy records its exact original startup mechanism, and music/lyrics are validated. When idle, stop that gateway by its original mechanism, then press Start. The manager installs only its own user LaunchAgent (com.museai.gateway.manager), uses a versioned copy of bundled server code, reuses the existing models and data, and starts automatically after user login. Stop removes its own LaunchAgent. It refuses to kill other processes or overwrite unrelated services. Closing the manager leaves the gateway running. Caddy remains independent. The model pane uses the existing local admin key file and API; it does not download models.
+
+The HTTPS test connects to the LAN Caddy address on 8443 with the public IP identity and provided private CA, checks correct/wrong/missing access keys, and checks that an access key cannot read admin configuration. It does not prove off-network connectivity. Use the phone on cellular for that test. A Mac which sleeps or logs out cannot be assumed to remain accessible. Real-device and GPU inference acceptance remains required.

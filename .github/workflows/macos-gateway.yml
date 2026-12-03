@@ -30,3 +30,22 @@ jobs:
             server/lyrics_worker.py
             server/launch_muse_macos.py
             server/MACOS.md
+
+  native-manager:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test manager safety and TLS checks
+        run: |
+          python -m py_compile server/macos/manager_backend.py
+          python -m unittest discover -s server/macos -p 'test_*.py' -v
+      - name: Build native arm64 application
+        run: bash server/macos/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MUSE-Server-macOS-arm64
+          path: dist/MUSE-Server-macOS-arm64.zip
+          if-no-files-found: error
