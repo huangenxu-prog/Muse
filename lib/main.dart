@@ -706,6 +706,65 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Future<void> acknowledgeCompletion(String id)async{
     if(completionId==id){completionId=null;await prefs?.remove('unseen_completion');}
   }
+  String creationTitle(Map<String,dynamic> job){
+    final seed=job['quick_music'];
+    final raw=(job['name']??(seed is Map?seed['name']:null)??job['description']??'音乐创作').toString().trim();
+    return raw.isEmpty?'音乐创作':shortText(raw,20);
+  }
+  String creationSummary(Map<String,dynamic> job){
+    final seed=job['quick_music'];
+    final d=job['draft']??(seed is Map?seed['draft']:null);
+    final p=job['payload'];
+    final parts=<String>[];
+    if(d is Map){
+      final st=(d['template_name']??d['style']??'').toString();
+      if(st.isNotEmpty)parts.add(st=='自动'?'自动风格':st);
+      parts.add(d['instrumental']==true?'纯音乐':(d['voice']??'自动').toString());
+    }else if(p is Map){
+      final v=(p['voice']??'').toString();
+      if(['自动','男声','女声','男女合唱'].contains(v))parts.add(v);
+    }
+    final seconds=d is Map?d['duration']:p is Map?p['duration']:null;
+    if(seconds is num&&seconds>0)parts.add(seconds%60==0?'${seconds~/60} 分钟':'${seconds.round()} 秒');
+    return parts.join(' · ');
+  }
+  String creationPhaseLabel(Map<String,dynamic> job){
+    switch(job['phase']){
+      case 'submitting':return '正在提交任务';
+      case 'queued':return '排队中';
+      case 'saving':return '正在保存作品';
+      case 'retry':return '等待继续获取结果';
+      case 'cancelling':return '正在取消';
+      case 'failed':return '创作未完成';
+      default:return job['kind']=='lyrics'?'正在生成歌词':'正在生成音乐';
+    }
+  }
+  Widget homeCreationStatus(){
+    if(currentJob==null&&lastFailure==null&&!taskActive)return const SizedBox.shrink();
+    return StreamBuilder<int>(stream:Stream.periodic(const Duration(seconds:1),(v)=>v),builder:(c,s){
+      final running=taskActive;
+      final job=currentJob??(running?null:lastFailure);
+      if(job==null&&!running)return const SizedBox.shrink();
+      final started=DateTime.tryParse(job?['created']?.toString()??'');
+      final detail=job==null?'正在准备创作':creationPhaseLabel(job);
+      return Padding(padding:const EdgeInsets.only(bottom:12),child:customCard(InkWell(borderRadius:BorderRadius.circular(12),
+        onTap:job==null?null:()=>showTask(job),child:Padding(padding:const EdgeInsets.symmetric(vertical:5),child:Column(children:[
+          Row(children:[
+            Container(width:44,height:44,alignment:Alignment.center,decoration:BoxDecoration(color:tint,borderRadius:BorderRadius.circular(12)),
+              child:Icon(running?Icons.graphic_eq:Icons.info_outline,color:accent,size:24)),
+            const SizedBox(width:10),
+            Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text(job==null?'音乐创作':creationTitle(job),maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(color:heading,fontSize:15,fontWeight:FontWeight.w500)),
+              const SizedBox(height:4),
+              Text(detail+(running&&started!=null?' · '+clock(DateTime.now().difference(started)):''),maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(color:muted,fontSize:12))
+            ])),
+            if(job!=null)...[Text('查看',style:TextStyle(color:accent,fontSize:13)),const SizedBox(width:3),Icon(Icons.chevron_right,color:accent,size:18)]
+          ]),
+          if(running&&job?['phase']!='retry')...[const SizedBox(height:9),ClipRRect(borderRadius:BorderRadius.circular(4),
+            child:LinearProgressIndicator(minHeight:3,color:accent.withValues(alpha:.7),backgroundColor:tint,semanticsLabel:'创作状态动画'))]
+        ])))));
+    });
+  }
   Future<void> showTask([Map<String,dynamic>? selected]) async {
     final original=selected??currentJob;
     if(taskViewOpen||!mounted||original==null||!appForeground)return;
@@ -716,12 +775,13 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     Map<String,dynamic>? failedJob;
     taskViewOpen=true;
     try{
-      await showModalBottomSheet<void>(context:context,isScrollControlled:true,backgroundColor:pageBg,showDragHandle:true,builder:(ctx)=>SafeArea(
+      await showModalBottomSheet<void>(context:context,isScrollControlled:true,backgroundColor:pageBg,showDragHandle:false,builder:(ctx)=>SafeArea(
         child:StreamBuilder<int>(stream:Stream.periodic(const Duration(milliseconds:350),(v)=>v),builder:(c,s){
           final seed=original['quick_music'];
           final next=seed is Map&&pending!=original?musicJobs.where((j)=>j['id']==seed['id']).firstOrNull:null;
           final job=next??original;
           final lyricJob=job['kind']=='lyrics';
+          final musicFlow=!lyricJob||seed is Map;
           final active=lyricJob?pending==job&&!isTerminal(job):!isTerminal(job);
           final success=job['phase']=='succeeded';
           final result=success&&!lyricJob?resultWork(job):null;
@@ -729,28 +789,41 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           final retry=active&&(lyricJob?!busy:job['phase']=='retry'&&!monitoring.contains(job));
           final cancelBusy=lyricJob?cancelling:cancellingMusic.contains(job);
           final message=lyricJob?(job['message']??status).toString():(job['message']??'正在提交任务…').toString();
-          return SingleChildScrollView(child:Padding(padding:const EdgeInsets.fromLTRB(24,4,24,22),child:AnimatedSwitcher(duration:const Duration(milliseconds:320),child:Column(
+          return SingleChildScrollView(child:Padding(padding:const EdgeInsets.fromLTRB(20,4,20,20),child:AnimatedSwitcher(duration:const Duration(milliseconds:320),child:Column(
             key:ValueKey(active?'active':success?'success':'end'),mainAxisSize:MainAxisSize.min,children:[
-            if(result!=null)GestureDetector(onTap:()=>changeCover(result),child:SizedBox(width:260,height:260,child:workCover(result))) else SizedBox(width:270,height:220,child:active?const _CreationPulse():job['phase']=='failed'?const CustomPaint(painter:_BrokenRecordArt()):Icon(success?Icons.check_circle_rounded:Icons.info_outline,color:accent,size:68)),
+            if(active)Row(children:[
+              SizedBox(width:44,child:IconButton(tooltip:'收起',onPressed:()=>Navigator.pop(ctx),icon:Icon(Icons.keyboard_arrow_down,color:muted,size:23))),
+              Expanded(child:Text(musicFlow?'音乐创作':'歌词创作',textAlign:TextAlign.center,style:TextStyle(color:heading,fontSize:18,fontWeight:FontWeight.w500))),
+              SizedBox(width:44,child:IconButton(tooltip:'最小化',onPressed:()=>Navigator.pop(ctx),icon:Icon(Icons.remove,color:muted,size:20)))
+            ])else Padding(padding:const EdgeInsets.only(top:8,bottom:14),child:Container(width:32,height:4,decoration:BoxDecoration(color:subtle.withValues(alpha:.55),borderRadius:BorderRadius.circular(4)))),
+            if(active)const SizedBox(height:10),
+            if(result!=null)GestureDetector(onTap:()=>changeCover(result),child:SizedBox(width:260,height:260,child:workCover(result))) else SizedBox(width:270,height:active?220:220,child:active?const _CreationPulse():job['phase']=='failed'?const CustomPaint(painter:_BrokenRecordArt()):Icon(success?Icons.check_circle_rounded:Icons.info_outline,color:accent,size:68)),
             const SizedBox(height:14),
-            Text(active?(lyricJob?'正在写歌词':'正在创作你的音乐'):success?(lyricJob?'歌词生成完成':'属于你的音乐，诞生了。'):job['phase']=='failed'?'灵感，偶尔也会走神。':'创作已结束',style:TextStyle(fontSize:25,fontWeight:FontWeight.w700,color:heading)),
+            Text(active?(musicFlow?'正在创作你的音乐':'正在写歌词'):success?(lyricJob?'歌词生成完成':'属于你的音乐，诞生了。'):job['phase']=='failed'?'灵感，偶尔也会走神。':'创作已结束',textAlign:TextAlign.center,style:TextStyle(fontSize:active?23:25,fontWeight:active?FontWeight.w500:FontWeight.w700,color:heading)),
             const SizedBox(height:12),
             if(active)...[
-              Text(waitingLine(original['id'].toString()),textAlign:TextAlign.center,style:TextStyle(color:muted,fontSize:13,fontStyle:FontStyle.italic)),const SizedBox(height:16),
-              Text(clock(DateTime.now().difference(started)),style:TextStyle(fontSize:30,fontWeight:FontWeight.w600,color:accent)),
-              Text('已用时间',style:TextStyle(color:subtle,fontSize:12)),
-              Padding(padding:const EdgeInsets.only(top:8),child:Text(message,textAlign:TextAlign.center,maxLines:4,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:13,color:muted))),
-              const SizedBox(height:14),
-              panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text((job['name']??job['description']).toString(),style:TextStyle(fontSize:18,fontWeight:FontWeight.w600,color:heading)),const Divider(),
-                stageRow('准备创作','创作主题与音乐描述',true,false),
-                if(seed is Map||lyricJob)stageRow('歌词创作','为你的故事写下歌词',!lyricJob,lyricJob),
-                if(!lyricJob||seed is Map)stageRow('音乐生成','旋律、编曲与演唱',job['phase']=='saving',!lyricJob&&job['phase']!='saving'),
-                if(!lyricJob||seed is Map)stageRow('保存作品','准备你的专属音乐',false,job['phase']=='saving')
-              ])),
+              Text(waitingLine(original['id'].toString()),textAlign:TextAlign.center,style:TextStyle(color:muted,fontSize:14)),const SizedBox(height:18),
+              Text(clock(DateTime.now().difference(started)),style:TextStyle(fontSize:28,fontWeight:FontWeight.w500,color:accent)),
+              const SizedBox(height:3),Text('已用时间',style:TextStyle(color:subtle,fontSize:12)),
               const SizedBox(height:20),
+              customCard(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                Padding(padding:const EdgeInsets.only(top:7),child:Text(creationTitle(job),maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:18,fontWeight:FontWeight.w500,color:heading))),
+                if(creationSummary(job).isNotEmpty)...[const SizedBox(height:5),Text(creationSummary(job),style:TextStyle(color:muted,fontSize:13))],
+                const SizedBox(height:12),customDivider(),const SizedBox(height:8),
+                stageRow('准备创作','创作主题与音乐描述',true,false),
+                if(seed is Map||lyricJob)stageRow('歌词创作','为你的故事写下歌词',!lyricJob,lyricJob,phase:job['phase']?.toString()),
+                if(musicFlow)stageRow('音乐生成','旋律、编曲与演唱',job['phase']=='saving',!lyricJob&&job['phase']!='saving',phase:job['phase']?.toString()),
+                if(musicFlow)stageRow('保存作品','准备你的专属音乐',false,job['phase']=='saving',phase:job['phase']?.toString()),
+                if(['retry','queued','cancelling','submitting'].contains(job['phase']))Padding(padding:const EdgeInsets.symmetric(vertical:5),child:Text(message,maxLines:3,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:12,color:muted)))
+              ]),padding:const EdgeInsets.fromLTRB(15,10,15,10)),
+              const SizedBox(height:15),
               if(retry)SizedBox(width:double.infinity,child:OutlinedButton(onPressed:()=>lyricJob?resumePending():monitorMusic(job),child:const Text('继续获取结果'))),
-              SizedBox(width:double.infinity,child:FilledButton(onPressed:()=>Navigator.pop(ctx),child:const Text('后台创作'))),
-              const SizedBox(height:16),
+              SizedBox(width:double.infinity,height:52,child:FilledButton.icon(
+                style:FilledButton.styleFrom(backgroundColor:accent,foregroundColor:Colors.white,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),
+                onPressed:()=>Navigator.pop(ctx),icon:const Icon(Icons.headphones_outlined,size:19),label:const Text('后台创作',style:TextStyle(fontSize:16,fontWeight:FontWeight.w400)))),
+              const SizedBox(height:9),
+              Text('无需停留在此页面，返回 App 后可查看创作结果。',textAlign:TextAlign.center,style:TextStyle(color:subtle,fontSize:12)),
+              const SizedBox(height:12),
               HoldToCancel(key:ValueKey(job['id']),enabled:!cancelBusy&&job['phase']!='saving'&&job['phase']!='cancelling'&&job['submitted']!=false,label:cancelBusy||job['phase']=='cancelling'?'正在取消…':'长按 5 秒取消创作',onCancel:(){if(lyricJob){if(pending==job)unawaited(cancelPending());}else{unawaited(cancelMusic(job));}}),
               if(retry&&(job['submitted']==true||isLegacyWindowsJob(job)))TextButton(onPressed:()=>lyricJob?discardMissing():discardMusicRecord(job),child:const Text('清除失效记录'))
             ]else if(result!=null)...[
@@ -994,7 +1067,18 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       })
     )));
   }
-  Widget stageRow(String name,String desc,bool done,bool active)=>Padding(padding:const EdgeInsets.symmetric(vertical:7),child:Row(children:[Icon(done?Icons.check_circle_outline:active?Icons.timelapse:Icons.radio_button_unchecked,color:done||active?accent:subtle),const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(name,style:TextStyle(color:done||active?heading:subtle,fontWeight:FontWeight.w600)),Text(desc,style:TextStyle(color:subtle,fontSize:12))])),if(done||active)Text(done?'已完成':'进行中',style:TextStyle(color:accent,fontSize:12))]));
+  Widget stageRow(String name,String desc,bool done,bool active,{String? phase}){
+    final state=done?'已完成':phase=='queued'?'排队中':phase=='retry'?'待恢复':phase=='cancelling'?'取消中':phase=='submitting'?'提交中':'进行中';
+    return Padding(padding:const EdgeInsets.symmetric(vertical:10),child:Row(children:[
+      SizedBox(width:20,height:20,child:done?Icon(Icons.check_circle_outline,color:accent,size:19):
+        active?CircularProgressIndicator(strokeWidth:1.5,color:accent,backgroundColor:tint):
+        Center(child:Container(width:17,height:17,decoration:BoxDecoration(shape:BoxShape.circle,color:const Color(0xffd6cbe5))))),
+      const SizedBox(width:10),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text(name,style:TextStyle(color:done||active?heading:subtle,fontSize:15,fontWeight:FontWeight.w500)),
+        const SizedBox(height:4),Text(desc,style:TextStyle(color:subtle,fontSize:12))
+      ])),if(done||active)Text(state,style:TextStyle(color:done?muted:accent,fontSize:12))
+    ]));
+  }
   Future<void> handleFailedJob(Map<String,dynamic> job,{required bool retry})async{
     if(taskActive){notify('请先结束当前任务');return;}
     final quick=job['quick_music'];final d=job['draft']??(quick is Map?quick['draft']:null);
@@ -1083,6 +1167,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   }
   Widget ideaPage()=>ListView(keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,
     padding:const EdgeInsets.fromLTRB(20,4,20,6),children:[
+      homeCreationStatus(),
       const _MuseBanner(),
       const SizedBox(height:12),
       Container(decoration:BoxDecoration(color:panelBg,borderRadius:BorderRadius.circular(22)),
@@ -1097,7 +1182,6 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
               tooltip:'开始灵感创作',onPressed:taskActive||!ready||value.text.trim().isEmpty?null:generateIdea,
               style:IconButton.styleFrom(backgroundColor:accent,foregroundColor:Colors.white,disabledBackgroundColor:accent,disabledForegroundColor:Colors.white,minimumSize:const Size(40,40),maximumSize:const Size(40,40),padding:EdgeInsets.zero,tapTargetSize:MaterialTapTargetSize.shrinkWrap),icon:const Icon(Icons.arrow_upward_rounded,size:20)))])
         ])),
-      if(taskActive||lastFailure!=null)...[const SizedBox(height:12),panel(ListTile(contentPadding:EdgeInsets.zero,leading:Icon(taskActive?Icons.graphic_eq:Icons.info_outline,color:accent),title:Text((currentJob??lastFailure)?['name']?.toString()??'音乐创作'),subtitle:Text(taskActive?'正在创作 · 点击查看进度':'上次创作未完成'),trailing:Icon(Icons.chevron_right,color:accent),onTap:()=>showTask(currentJob??lastFailure)))],
       const SizedBox(height:10),
       Row(children:[Expanded(child:Text('寻找一点灵感',style:TextStyle(fontSize:19,fontWeight:FontWeight.w600,color:heading))),
         TextButton.icon(style:TextButton.styleFrom(foregroundColor:accent,minimumSize:const Size(0,36),padding:const EdgeInsets.symmetric(horizontal:2),tapTargetSize:MaterialTapTargetSize.shrinkWrap),onPressed:()=>setState(()=>inspirationPage=(inspirationPage+1)%inspirations.length),icon:const Icon(Icons.refresh,size:15),label:const Text('换一组'))]),
@@ -1585,11 +1669,35 @@ class _CreationPulse extends StatefulWidget{
 }
 class _CreationPulseState extends State<_CreationPulse> with SingleTickerProviderStateMixin{
   late final AnimationController animation=AnimationController(vsync:this,duration:const Duration(milliseconds:1900))..repeat();
-  @override Widget build(BuildContext context)=>AnimatedBuilder(animation:animation,child:const MuseWave(color:Colors.white),builder:(c,child)=>Stack(alignment:Alignment.center,children:[
-    for(var i=0;i<3;i++)Builder(builder:(_){final f=(animation.value+i/3)%1;return Container(width:128+92*f,height:128+92*f,decoration:BoxDecoration(shape:BoxShape.circle,border:Border.all(color:purple.withValues(alpha:(1-f)*.28),width:1.5)));}),
-    Container(width:128,height:128,alignment:Alignment.center,decoration:const BoxDecoration(shape:BoxShape.circle,gradient:LinearGradient(colors:[Color(0xffa77aed),Color(0xff542a9a)])),child:child)
-  ]));
+  @override Widget build(BuildContext context)=>AnimatedBuilder(animation:animation,builder:(c,_)=>CustomPaint(painter:_CreationPulseArt(animation.value)));
   @override void dispose(){animation.dispose();super.dispose();}
+}
+
+class _CreationPulseArt extends CustomPainter{
+  final double phase;
+  const _CreationPulseArt(this.phase);
+  @override void paint(Canvas canvas,Size size){
+    final center=size.center(Offset.zero),r=math.min(size.width,size.height)*.30;
+    for(var i=1;i<=3;i++){
+      final breathing=math.sin(phase*2*math.pi-i*.65)*2;
+      canvas.drawCircle(center,r+i*13+breathing,Paint()..color=purple.withValues(alpha:.29-i*.05)..style=PaintingStyle.stroke..strokeWidth=.9);
+    }
+    canvas.drawCircle(center,r,Paint()..shader=const LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[Color(0xffa17ae1),Color(0xff6433ab),Color(0xff542b97)]).createShader(Rect.fromCircle(center:center,radius:r)));
+    canvas.drawCircle(center,r-7,Paint()..color=Colors.white.withValues(alpha:.16)..style=PaintingStyle.stroke..strokeWidth=1);
+    final p=Paint()..color=Colors.white..strokeCap=StrokeCap.round..strokeWidth=4;
+    for(var i=0;i<7;i++){
+      final length=20+16*(.5+.5*math.sin(phase*2*math.pi+i*.8));
+      final x=center.dx+(i-3)*9;
+      canvas.drawLine(Offset(x,center.dy-length/2),Offset(x,center.dy+length/2),p);
+    }
+    final spark=Paint()..color=purple.withValues(alpha:.42)..strokeCap=StrokeCap.round..strokeWidth=1.3;
+    for(final o in [const Offset(-.93,-.68),const Offset(.88,-.54),const Offset(-.78,.73),const Offset(.76,.79)]){
+      final q=center+o*(r+35);
+      canvas.drawLine(q-const Offset(4,0),q+const Offset(4,0),spark);
+      canvas.drawLine(q-const Offset(0,4),q+const Offset(0,4),spark);
+    }
+  }
+  @override bool shouldRepaint(covariant _CreationPulseArt oldDelegate)=>phase!=oldDelegate.phase;
 }
 
 class _WorkCover extends StatelessWidget{
