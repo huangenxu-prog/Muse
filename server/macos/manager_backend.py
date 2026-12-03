@@ -1,5 +1,7 @@
 """MUSE Server native manager backend. Never prints credentials or changes Caddy."""
 import hashlib
+import ipaddress
+import re
 import http.client
 import json
 import os
@@ -25,7 +27,10 @@ TARGET=DOMAIN+"/"+LABEL
 HERE=Path(__file__).resolve().parent
 FILES=("launch_muse_macos.py","muse_gateway.py","start_muse.py","lyrics_worker.py")
 SOURCE=HERE if (HERE/FILES[0]).is_file() else HERE.parent
-OPENER=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        return None
+OPENER=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
 
 def runctl(*args):
     return subprocess.run(["/bin/launchctl",*args],capture_output=True,text=True,timeout=15)
@@ -52,6 +57,19 @@ def port_free(port):
     with socket.socket() as s:
         s.settimeout(.3)
         return s.connect_ex(("127.0.0.1",port))!=0
+
+def local_host(c):
+    addr=ipaddress.IPv4Address(c.get("local","192.168.1.108"))
+    if not any(addr in ipaddress.IPv4Network(net) for net in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","127.0.0.0/8")):
+        raise ValueError("内网地址必须是私有 IPv4 地址")
+    return str(addr)
+
+def caddy_reachable(c):
+    try:
+        with socket.create_connection((local_host(c),8443),timeout=.4):
+            return True
+    except (OSError,ValueError):
+        return False
 
 def admin_key(root):
     return read_key(root/"muse_data"/"admin_key.txt")[1]
@@ -151,7 +169,7 @@ def start(c):
             raise RuntimeError("LaunchAgent 启动失败，请查看系统日志")
     finally:
         Path(tmp).unlink(missing_ok=True)
-    return {"message":"已启动后台服务；登录后自动启动，异常退出自动恢复"}
+    return {"message":"已提交启动请求；健康检查通过后才显示运行中。登录自启及异常恢复已启用。"}
 
 def stop(c):
     if not owned_plist():
@@ -169,6 +187,7 @@ def status(c):
     is_owned=owned_plist()
     running=loaded()
     result={"managed":is_owned and running,"autoStart":is_owned,"health":False,"occupied":not port_free(8001)}
+    result["caddyReachable"]=caddy_reachable(c)
     if not result["occupied"]:
         result["message"]="管理器服务启动中" if running else "服务已停止"
         return result
@@ -178,7 +197,7 @@ def status(c):
         if h.get("gateway") is not True or h.get("status")!="ok":
             result["message"]="8001 已有服务，但不是 MUSE 网关"
             return result
-        result.update(health=True,message="运行中 · "+("管理器托管" if result["managed"] else "已有外部网关（只读监测）"),musicReady=bool(h.get("models_initialized")),lyricsReady=bool(h.get("llm_initialized")),lyricsConfigured=bool(h.get("llm_configured")))
+        result.update(health=True,message="运行中 · "+("管理器托管" if result["managed"] else "外部网关（启停由原服务控制）"),musicReady=bool(h.get("models_initialized")),lyricsReady=bool(h.get("llm_initialized")),lyricsConfigured=bool(h.get("llm_configured")))
         try:
             s=local_api("/v1/muse/stats",admin_key(resolve(c["root"])))
             result["jobs"]=s.get("jobs",{})
@@ -222,7 +241,7 @@ def tls_check(c):
     ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.load_verify_locations(cafile=str(cert))
     public="39.174.168.96"
-    local=c.get("local","192.168.1.108")
+    local=local_host(c)
     def request(path,auth):
         conn=LocalTLS(public,local,ctx)
         try:
@@ -239,11 +258,37 @@ def tls_check(c):
         raise RuntimeError("管理员接口未被拒绝，请检查 Caddy")
     return {"message":"内网直连 Caddy：证书、正确密钥、错误密钥及管理员接口拒绝验证通过。公网仍需手机5G验收。"}
 
+def read_logs(c):
+    root=resolve(c["root"])
+    logs={"engine":root/"muse_data"/"engine.log",
+          "gateway":SUPPORT/"logs"/"gateway.log",
+          "error":SUPPORT/"logs"/"gateway-error.log"}
+    kind=c.get("logKind","engine")
+    if kind not in logs:raise ValueError("日志类型不支持")
+    path=logs[kind]
+    if not path.is_file():
+        return {"logText":"暂无该日志。外部网关的启动日志可能位于原服务目录。"}
+    # Read only the recent 64 KiB; discard the truncated first line.
+    with path.open("rb") as f:
+        size=f.seek(0,os.SEEK_END)
+        f.seek(max(0,size-65536))
+        raw=f.read(65536).decode("utf-8",errors="replace")
+    if size>65536:raw=raw.partition("\n")[2]
+    for filename in (c.get("key"),root/"muse_data"/"admin_key.txt"):
+        if not filename:continue
+        try:
+            key=read_key(filename)[1]
+            raw=raw.replace(key,"[REDACTED]")
+        except (OSError,ValueError):pass
+    raw=re.sub(r"(?i)(Bearer\s+)[^\s\"',;]+",r"\1[REDACTED]",raw)
+    raw=re.sub(r"(?i)((?:ACESTEP_API_KEY|--api-key)\s*[=: ]\s*)[^\s\"',;]+",r"\1[REDACTED]",raw)
+    return {"logText":"\n".join(raw.splitlines()[-400:]) or "日志为空"}
+
 def main():
     os.umask(0o077)
     c=json.load(sys.stdin)
     op=c.pop("action")
-    actions={"status":status,"start":start,"stop":stop,"models":models,"saveModels":save_models,"tls":tls_check}
+    actions={"status":status,"start":start,"stop":stop,"models":models,"saveModels":save_models,"tls":tls_check,"logs":read_logs}
     try:
         result=actions[op](c)
         print(json.dumps({"ok":True,**result},ensure_ascii=False))

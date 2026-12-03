@@ -27,7 +27,7 @@ class ManagerTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,"任务运行中"):m.save_models({})
             api.assert_not_called()
     def test_foreign_status_not_marked_ready(self):
-        with patch.object(m,"owned_plist",return_value=False),patch.object(m,"loaded",return_value=False),patch.object(m,"port_free",return_value=False),patch.object(m,"read_key",return_value=(Path("key"),"test")),patch.object(m,"local_api",return_value={"status":"ok","service":"ACE-Step API"}):
+        with patch.object(m,"owned_plist",return_value=False),patch.object(m,"loaded",return_value=False),patch.object(m,"port_free",return_value=False),patch.object(m,"read_key",return_value=(Path("key"),"test")),patch.object(m,"caddy_reachable",return_value=False),patch.object(m,"local_api",return_value={"status":"ok","service":"ACE-Step API"}):
             result=m.status({"key":"key"})
             self.assertFalse(result["health"])
             self.assertFalse(result["managed"])
@@ -41,5 +41,24 @@ class ManagerTests(unittest.TestCase):
                 response=MagicMock(status=code);response.read.return_value=body;responses.append(response)
             c.getresponse.side_effect=responses
             self.assertIn("验证通过",m.tls_check({"key":"key","cert":"root.crt","root":"."})["message"])
+
+    def test_logs_redact_keys_and_bound_output(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);data=root/"muse_data";data.mkdir()
+            key=root/"key";key.write_text("a"*64);key.chmod(0o600)
+            admin=data/"admin_key.txt";admin.write_text("b"*64);admin.chmod(0o600)
+            (data/"engine.log").write_text(("older line\n"*10000)+"Authorization: Bearer "+"a"*64+"\n"+"b"*64+"\nfinished\n")
+            value=m.read_logs({"root":d,"key":str(key),"logKind":"engine"})["logText"]
+            self.assertNotIn("a"*64,value)
+            self.assertNotIn("b"*64,value)
+            self.assertIn("[REDACTED]",value)
+            self.assertTrue(value.endswith("finished"))
+            self.assertLessEqual(len(value.splitlines()),400)
+    def test_tls_lan_host_rejects_public_addresses(self):
+        with self.assertRaises(ValueError):m.local_host({"local":"8.8.8.8"})
+        self.assertEqual(m.local_host({"local":"192.168.1.108"}),"192.168.1.108")
+    def test_no_redirect_with_credentials(self):
+        handler=m.NoRedirect()
+        self.assertIsNone(handler.redirect_request(None,None,302,"",{}, "http://example.com"))
 
 if __name__=="__main__":unittest.main()

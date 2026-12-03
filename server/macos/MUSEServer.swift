@@ -13,6 +13,8 @@ struct Reply: Decodable {
     var lyricsConfigured: Bool?
     var busy: Bool?
     var adminUnavailable: Bool?
+    var caddyReachable: Bool?
+    var logText: String?
     var jobs: [String:Int]?
     var config: EngineConfig?
     var music_models: [String]?
@@ -35,6 +37,7 @@ struct Settings: Codable {
     var cert = ""
     var local = "192.168.1.108"
     var lanAdmin = false
+    var logKind: String? = "engine"
 }
 @MainActor final class Controller: ObservableObject {
     @Published var settings: Settings
@@ -44,6 +47,9 @@ struct Settings: Codable {
     @Published var engine: EngineConfig?
     @Published var music: [String] = []
     @Published var lyrics: [String] = []
+    @Published var logText = "选择日志类型，点击刷新。"
+    @Published var tlsResult: Bool?
+    @Published var lastChecked: Date?
     init() {
         if let data = UserDefaults.standard.data(forKey: "MUSE.settings"),
            let saved = try? JSONDecoder().decode(Settings.self, from: data) { settings = saved }
@@ -82,6 +88,7 @@ struct Settings: Codable {
         guard !working else { return }
         working = true
         status = await execute("status")
+        lastChecked = Date()
         working = false
     }
     func perform(_ action: String) {
@@ -96,6 +103,8 @@ struct Settings: Codable {
             }
             let result = await execute(action == "restart" ? "start" : action, edits: action == "saveModels" ? engine : nil)
             note = result.message ?? (result.ok ? "操作成功" : "操作失败")
+            if action == "tls" { tlsResult = result.ok }
+            if action == "logs" { logText = result.logText ?? note }
             if action == "models", result.ok {
                 engine = result.config
                 music = result.music_models ?? []
@@ -103,6 +112,7 @@ struct Settings: Codable {
             }
             if action == "saveModels", result.ok { engine = result.config ?? engine }
             status = await execute("status")
+            lastChecked = Date()
             working = false
         }
     }
@@ -116,7 +126,8 @@ struct Settings: Codable {
     func openLogs() {
         let root = URL(fileURLWithPath: (settings.root as NSString).expandingTildeInPath).appendingPathComponent("muse_data")
         let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/MUSE Server/logs")
-        let log = root.appendingPathComponent("engine.log")
+        let kind = settings.logKind ?? "engine"
+        let log = kind == "engine" ? root.appendingPathComponent("engine.log") : dir.appendingPathComponent(kind == "error" ? "gateway-error.log":"gateway.log")
         if FileManager.default.fileExists(atPath: log.path) { NSWorkspace.shared.open(log) }
         else if FileManager.default.fileExists(atPath: dir.path) { NSWorkspace.shared.open(dir) }
         else if FileManager.default.fileExists(atPath: root.path) { NSWorkspace.shared.open(root) }
@@ -127,33 +138,44 @@ struct Settings: Codable {
     @StateObject private var vm = Controller()
     @State private var tab = 0
     @State private var confirm: String?
-    private let purple = Color(red:0.44,green:0.25,blue:0.75)
+    @Environment(\.colorScheme) private var scheme
+    private let purple = Color(red:0.45,green:0.25,blue:0.77)
+    private var paper: Color { Color(nsColor:.windowBackgroundColor) }
+    private var panel: Color { Color(nsColor:.controlBackgroundColor) }
+    private var headings: [String] { ["运行概览","模型管理","运行日志","服务设置"] }
+    private let symbols = ["square.grid.2x2","cpu","doc.text.magnifyingglass","gearshape"]
     var body: some View {
-        VStack(alignment:.leading,spacing:18) {
-            HStack {
-                Image(systemName:"waveform").font(.system(size:27,weight:.semibold)).foregroundStyle(.white)
-                    .frame(width:50,height:50).background(purple,in:RoundedRectangle(cornerRadius:12))
-                VStack(alignment:.leading) {
-                    Text("MUSE Server").font(.system(size:25,weight:.semibold))
-                    Text("Apple Silicon · 本地音乐创作服务").foregroundStyle(.secondary)
-                }
-                Spacer()
-                if vm.working { ProgressView().controlSize(.small) }
-                Button { Task { await vm.refresh() } } label: { Image(systemName:"arrow.clockwise") }.disabled(vm.working)
-            }
-            Picker("",selection:$tab) {
-                Text("服务").tag(0); Text("模型").tag(1); Text("设置").tag(2)
-            }.pickerStyle(.segmented)
-            ScrollView {
-                VStack(alignment:.leading,spacing:16) {
-                    if tab == 0 { service }
-                    else if tab == 1 { modelPane }
-                    else { settingsPane }
-                }.frame(maxWidth:.infinity,alignment:.leading)
-            }
+        HStack(spacing:0) {
+            sidebar
             Divider()
-            Text(vm.note).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
-        }.padding(22).frame(minWidth:650,minHeight:530)
+            VStack(alignment:.leading,spacing:0) {
+                HStack {
+                    VStack(alignment:.leading,spacing:5) {
+                        Text(headings[tab]).font(.system(size:28,weight:.semibold))
+                        Text(["实时监测与控制本地创作服务","按需加载已安装的模型","查看最近的引擎及网关日志","复用当前运行环境及安全配置"][tab])
+                            .foregroundStyle(.secondary).font(.callout)
+                    }
+                    Spacer()
+                    if vm.working {ProgressView().controlSize(.small)}
+                    Button {Task {await vm.refresh()}} label: {Image(systemName:"arrow.clockwise").frame(width:20,height:20)}
+                        .disabled(vm.working).help("刷新服务状态")
+                }.padding(.horizontal,28).padding(.top,25).padding(.bottom,22)
+                ScrollView {
+                    VStack(alignment:.leading,spacing:18) {
+                        if tab == 0 {service}
+                        else if tab == 1 {modelPane}
+                        else if tab == 2 {logsPane}
+                        else {settingsPane}
+                    }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,28).padding(.bottom,24)
+                }
+                Divider()
+                HStack(spacing:8) {
+                    Image(systemName:"info.circle").foregroundStyle(.secondary)
+                    Text(vm.note).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    Spacer(minLength:4)
+                }.padding(.horizontal,24).padding(.vertical,13)
+            }.frame(maxWidth:.infinity,maxHeight:.infinity).background(paper)
+        }.frame(minWidth:890,minHeight:650)
         .task {
             while !Task.isCancelled {
                 await vm.refresh()
@@ -161,94 +183,241 @@ struct Settings: Codable {
             }
         }
         .alert("确认服务操作",isPresented:Binding(get:{confirm != nil},set:{if !$0 {confirm=nil}})) {
-            Button("取消",role:.cancel) { confirm=nil }
-            Button("确认",role:.destructive) { if let a=confirm {vm.perform(a)};confirm=nil }
-        } message: {Text("停止或重启可能中断当前创作。仅管理本程序创建的后台服务。")}
+            Button("取消",role:.cancel){confirm=nil}
+            Button("确认",role:.destructive){if let a=confirm {vm.perform(a)};confirm=nil}
+        } message: {Text("停止或重启可能中断当前创作。仅控制本管理器创建的后台服务。")}
     }
-    var service: some View {
-        VStack(alignment:.leading,spacing:14) {
-            GroupBox {
-                VStack(alignment:.leading,spacing:10) {
-                    HStack {
-                        Circle().fill(vm.status.health == true ? Color.green : Color.gray).frame(width:9,height:9)
-                        Text(vm.status.message ?? "状态未知").font(.headline)
+    var sidebar: some View {
+        VStack(alignment:.leading,spacing:12) {
+            HStack(spacing:11) {
+                Image(nsImage:NSApp.applicationIconImage).resizable().interpolation(.high).frame(width:44,height:44)
+                VStack(alignment:.leading,spacing:3) {
+                    Text("MUSE").font(.system(size:23,weight:.bold,design:.rounded))
+                    Text("SERVER STUDIO").font(.system(size:9,weight:.semibold)).tracking(1.3).foregroundStyle(.secondary)
+                }
+            }.padding(.bottom,28).padding(.leading,5)
+            ForEach(0..<4,id:\.self){i in
+                Button {
+                    tab=i
+                    if i==1 && vm.engine==nil && vm.status.health==true {vm.perform("models")}
+                    if i==2 {vm.perform("logs")}
+                } label: {
+                    HStack(spacing:11){
+                        Image(systemName:symbols[i]).font(.system(size:15,weight:.medium)).frame(width:20)
+                        Text(headings[i]).font(.system(size:14,weight:tab==i ? .semibold:.regular))
                         Spacer()
-                    }
-                    row("音乐模型",vm.status.musicReady == true ? "已加载" : "按需加载 / 未就绪")
-                    row("歌词模型",vm.status.lyricsReady == true ? "已加载" : vm.status.lyricsConfigured == true ? "按需加载" : "未确认配置")
-                    row("登录自动启动",vm.status.autoStart == true ? "已启用" : "未由本管理器启用")
-                    row("任务", vm.status.jobs == nil ? "未确认" : "执行 \(vm.status.jobs?["running"] ?? 0)  ·  排队 \(vm.status.jobs?["queued"] ?? 0)")
-                    if vm.status.adminUnavailable == true { Text("管理员状态不可读，任务数量未确认").foregroundStyle(.secondary) }
-                }.padding(8)
+                    }.foregroundStyle(tab==i ? purple : Color.primary)
+                    .padding(.horizontal,13).padding(.vertical,12)
+                    .background(tab==i ? purple.opacity(scheme == .dark ? 0.20:0.10):Color.clear,in:RoundedRectangle(cornerRadius:10))
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain)
             }
-            HStack {
-                Button("启动服务"){vm.perform("start")}.buttonStyle(.borderedProminent).tint(purple)
-                    .disabled(vm.working || vm.status.managed == true || vm.status.occupied == true)
-                Button("停止"){confirm="stop"}.disabled(vm.working || vm.status.autoStart != true)
-                Button("重启"){confirm="restart"}.disabled(vm.working || vm.status.managed != true)
-                Button("查看日志"){vm.openLogs()}
-            }
-            GroupBox("HTTPS 检查") {
-                VStack(alignment:.leading,spacing:10) {
-                    Text("Caddy 独立运行，本程序不修改证书或配置。").foregroundStyle(.secondary)
-                    Button("验证 HTTPS 与鉴权"){vm.perform("tls")}.disabled(vm.working || vm.settings.cert.isEmpty)
-                    if vm.settings.cert.isEmpty {Text("请先在设置中选择现有公开根证书 root.crt。").font(.caption)}
-                }.frame(maxWidth:.infinity,alignment:.leading).padding(6)
+            Spacer()
+            HStack(spacing:7){
+                Circle().fill(vm.status.health==true ? Color.green:Color.secondary.opacity(0.45)).frame(width:7,height:7)
+                Text(vm.status.health==true ? "网关在线":"尚未连接").font(.caption).foregroundStyle(.secondary)
+            }.padding(.leading,8)
+            Divider()
+            Text("Apple Silicon").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.leading,8)
+            Text("MUSE Server 0.1.1").font(.caption2).foregroundStyle(.secondary).padding(.leading,8)
+        }.padding(18).frame(width:205).frame(maxHeight:.infinity).background(.regularMaterial)
+    }
+    func surface<Content:View>(@ViewBuilder _ content:()->Content)->some View {
+        content().padding(18).frame(maxWidth:.infinity,alignment:.leading)
+            .background(panel,in:RoundedRectangle(cornerRadius:15))
+            .overlay(RoundedRectangle(cornerRadius:15).strokeBorder(Color.primary.opacity(0.07),lineWidth:1))
+    }
+    func section(_ name:String,_ subtitle:String?=nil)->some View {
+        VStack(alignment:.leading,spacing:4){
+            Text(name).font(.headline)
+            if let subtitle {Text(subtitle).font(.caption).foregroundStyle(.secondary)}
+        }
+    }
+    func metric(_ title:String,_ value:String,_ symbol:String)->some View {
+        VStack(alignment:.leading,spacing:9){
+            Image(systemName:symbol).font(.system(size:16,weight:.medium)).foregroundStyle(purple)
+            Text(value).font(.system(size:27,weight:.semibold,design:.rounded)).monospacedDigit()
+            Text(title).font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(14)
+        .background(panel,in:RoundedRectangle(cornerRadius:13))
+        .overlay(RoundedRectangle(cornerRadius:13).strokeBorder(Color.primary.opacity(0.07),lineWidth:1))
+    }
+    func engineTile(_ title:String,_ subtitle:String,_ ready:Bool,_ symbol:String)->some View {
+        surface {
+            VStack(alignment:.leading,spacing:11){
+                HStack{
+                    Image(systemName:symbol).foregroundStyle(purple).font(.system(size:18,weight:.medium))
+                    Spacer()
+                    Circle().fill(ready ? Color.green:Color.secondary.opacity(0.4)).frame(width:7,height:7)
+                }
+                Text(title).font(.system(size:15,weight:.semibold))
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
         }
     }
-    func row(_ label:String,_ value:String) -> some View {
-        HStack {Text(label).foregroundStyle(.secondary);Spacer();Text(value)}
+    var service: some View {
+        VStack(alignment:.leading,spacing:17) {
+            ZStack(alignment:.trailing) {
+                RoundedRectangle(cornerRadius:18).fill(LinearGradient(colors:[Color(red:0.24,green:0.12,blue:0.44),purple,Color(red:0.53,green:0.34,blue:0.83)],startPoint:.topLeading,endPoint:.bottomTrailing))
+                Image(systemName:"waveform").font(.system(size:112,weight:.ultraLight)).foregroundStyle(.white.opacity(0.10)).padding(.trailing,24).accessibilityHidden(true)
+                VStack(alignment:.leading,spacing:13) {
+                    HStack(spacing:8) {
+                        Circle().fill(vm.status.health==true ? Color(red:0.46,green:0.95,blue:0.72):Color.white.opacity(0.6)).frame(width:8,height:8)
+                        Text(vm.status.health==true ? "SERVICE ONLINE":"SERVICE STATUS").font(.system(size:10,weight:.semibold)).tracking(1.6)
+                    }
+                    Text(vm.status.health==true ? "服务运行中":vm.status.occupied==true ? "等待确认网关":"服务未就绪").font(.system(size:30,weight:.semibold))
+                    Text(vm.status.message ?? "正在检测服务").font(.callout).foregroundStyle(.white.opacity(0.8))
+                    HStack(spacing:8) {
+                        Label(vm.status.managed==true ? "后台托管":"独立服务",systemImage:"server.rack")
+                        Text("·")
+                        Label(vm.status.autoStart==true ? "登录自启已启用":"未由本程序启用自启",systemImage:"power")
+                    }.font(.caption).foregroundStyle(.white.opacity(0.85))
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(24).foregroundStyle(.white)
+            }.frame(minHeight:174)
+            HStack(spacing:10) {
+                Button {vm.perform("start")} label:{Label("启动服务",systemImage:"play.fill")}.buttonStyle(.borderedProminent).tint(purple)
+                    .disabled(vm.working || vm.status.ok==false || vm.status.managed==true || vm.status.occupied != false)
+                Button {confirm="stop"} label:{Label("停止",systemImage:"stop.fill")}.disabled(vm.working || vm.status.autoStart != true)
+                Button {confirm="restart"} label:{Label("重启",systemImage:"arrow.clockwise")}.disabled(vm.working || vm.status.managed != true)
+                Spacer()
+                if let date=vm.lastChecked {Text(date,style:.time).font(.caption).foregroundStyle(.secondary)}
+            }
+            HStack(spacing:12) {
+                metric("正在执行",(vm.status.jobs?["running"]).map{String($0)} ?? "—","waveform.path")
+                metric("等待任务",(vm.status.jobs?["queued"]).map{String($0)} ?? "—","clock")
+                metric("累计完成",(vm.status.jobs?["succeeded"]).map{String($0)} ?? "—","checkmark.circle")
+            }
+            if vm.status.adminUnavailable==true {Text("管理员状态不可读，任务统计暂不可用。").font(.caption).foregroundStyle(.secondary)}
+            section("创作引擎","单任务调度，模型按需加载。")
+            HStack(spacing:12){
+                engineTile("音乐生成",vm.status.musicReady==true ? "模型已加载":vm.status.health==true ? "按需加载":"未确认",vm.status.musicReady==true,"music.note")
+                engineTile("AI 写歌词",vm.status.lyricsReady==true ? "模型已加载":vm.status.lyricsConfigured==true ? "已配置 · 按需加载":"未确认配置",vm.status.lyricsReady==true,"text.quote")
+            }
+            surface {
+                VStack(alignment:.leading,spacing:12) {
+                    HStack{
+                        section("HTTPS 安全连接","独立 Caddy 服务 · 8443")
+                        Spacer()
+                        Label(vm.status.caddyReachable==true ? "端口可达":"未确认",systemImage:"lock.shield").font(.caption)
+                            .foregroundStyle(vm.status.caddyReachable==true ? Color.green:Color.secondary)
+                    }
+                    Divider()
+                    HStack {
+                        Text("证书与鉴权").foregroundStyle(.secondary)
+                        Spacer()
+                        Text(vm.tlsResult==true ? "上次检测通过":vm.tlsResult==false ? "上次检测未通过":"尚未检测").font(.callout)
+                    }
+                    Button("验证 HTTPS 与鉴权"){vm.perform("tls")}.disabled(vm.working || vm.settings.cert.isEmpty)
+                    Text(vm.settings.cert.isEmpty ? "请在服务设置选择现有 root.crt。":"仅验证内网 Caddy，不修改证书或配置。").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
     }
-    func path(_ label:String,_ binding:Binding<String>,folder:Bool=false) -> some View {
-        HStack {
-            Text(label).frame(width:110,alignment:.leading)
-            TextField(label,text:binding).textFieldStyle(.roundedBorder)
-            Button("选择…"){vm.pick(binding,folder:folder)}
+    func path(_ label:String,_ binding:Binding<String>,folder:Bool=false)->some View {
+        VStack(alignment:.leading,spacing:6) {
+            Text(label).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            HStack {
+                TextField(label,text:binding).textFieldStyle(.roundedBorder)
+                Button("选择…"){vm.pick(binding,folder:folder)}
+            }
         }
     }
     var settingsPane: some View {
-        VStack(alignment:.leading,spacing:10) {
-            Text("运行环境").font(.headline)
-            path("ACE-Step 目录",$vm.settings.root,folder:true)
-            path("Python",$vm.settings.python)
-            path("API Key 文件",$vm.settings.key)
-            path("llama-server",$vm.settings.llama)
-            path("GGUF 模型",$vm.settings.model)
-            Divider()
-            path("公开根证书",$vm.settings.cert)
-            HStack { Text("内网 IP").frame(width:110,alignment:.leading);TextField("内网 IP",text:$vm.settings.local)}
-            Toggle("允许可信内网管理员接口（HTTP，仅私有网络）",isOn:$vm.settings.lanAdmin)
-            Text("默认仅绑定 127.0.0.1；不开放 8001 或 8002 到公网。路径设置在操作时保存，不保存密钥内容。").font(.caption).foregroundStyle(.secondary)
-            Button("保存并检测"){vm.perform("status")}.disabled(vm.working)
+        VStack(alignment:.leading,spacing:16) {
+            surface {
+                VStack(alignment:.leading,spacing:13){
+                    section("运行环境","沿用 ACE-Step 当前安装，不下载或替换模型。")
+                    path("ACE-Step 安装目录",$vm.settings.root,folder:true)
+                    path("Python 解释器",$vm.settings.python)
+                    path("API Key 文件",$vm.settings.key)
+                }
+            }
+            surface {
+                VStack(alignment:.leading,spacing:13) {
+                    section("歌词引擎","保留已有的 llama.cpp 和 GGUF 文件。")
+                    path("llama-server",$vm.settings.llama)
+                    path("GGUF 模型",$vm.settings.model)
+                }
+            }
+            surface {
+                VStack(alignment:.leading,spacing:13) {
+                    section("连接与安全","仅记录本地路径，不保存密钥内容。")
+                    path("公开根证书 root.crt",$vm.settings.cert)
+                    Text("内网 IP").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    TextField("内网 IP",text:$vm.settings.local).textFieldStyle(.roundedBorder)
+                    Toggle("允许可信内网管理员接口（HTTP）",isOn:$vm.settings.lanAdmin)
+                    Text("如果仍在使用手机引擎管理，请在可信内网启用此项。禁止向公网映射 8001 或 8002。设置不会修改当前正在运行的网关。").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Button("保存设置并检测"){vm.perform("status")}.buttonStyle(.borderedProminent).tint(purple).disabled(vm.working)
         }
     }
     var modelPane: some View {
-        VStack(alignment:.leading,spacing:12) {
-            Button("读取当前模型配置"){vm.perform("models")}.disabled(vm.working)
+        VStack(alignment:.leading,spacing:16) {
+            HStack {
+                Text("已安装模型").font(.headline)
+                Spacer()
+                Button("读取当前配置"){vm.perform("models")}.disabled(vm.working || vm.status.health != true)
+            }
             if let c=vm.engine {
-                Picker("音乐模型",selection:Binding(get:{vm.engine?.music_model ?? c.music_model},set:{vm.engine?.music_model=$0})) {
-                    ForEach(Array(Set(vm.music+[c.music_model])).sorted(),id:\.self){Text($0).tag($0)}
+                surface {
+                    VStack(alignment:.leading,spacing:16) {
+                        section("音乐模型","ACE-Step 音乐生成")
+                        Picker("音乐模型",selection:Binding(get:{vm.engine?.music_model ?? c.music_model},set:{vm.engine?.music_model=$0})) {
+                            ForEach(Array(Set(vm.music+[c.music_model])).sorted(),id:\.self){Text($0).tag($0)}
+                        }
+                        Divider()
+                        section("歌词模型","本地语言模型")
+                        Picker("歌词模型",selection:Binding(get:{vm.engine?.lyrics_model ?? c.lyrics_model},set:{vm.engine?.lyrics_model=$0})) {
+                            ForEach(Array(Set(vm.lyrics+[c.lyrics_model])).sorted(),id:\.self){Text($0).tag($0)}
+                        }
+                    }
                 }
-                Picker("歌词模型",selection:Binding(get:{vm.engine?.lyrics_model ?? c.lyrics_model},set:{vm.engine?.lyrics_model=$0})) {
-                    ForEach(Array(Set(vm.lyrics+[c.lyrics_model])).sorted(),id:\.self){Text($0).tag($0)}
+                surface {
+                    VStack(alignment:.leading,spacing:14) {
+                        section("推理设置","Apple Silicon 建议使用自动设备与精度。")
+                        Picker("设备",selection:Binding(get:{vm.engine?.device ?? c.device},set:{vm.engine?.device=$0})) {
+                            Text("自动（Apple Silicon）").tag("auto");Text("CPU").tag("cpu")
+                        }
+                        Picker("精度",selection:Binding(get:{vm.engine?.dtype ?? c.dtype},set:{vm.engine?.dtype=$0})) {
+                            ForEach(["auto","float32","float16","bfloat16"],id:\.self){Text($0).tag($0)}
+                        }
+                        Picker("音频格式",selection:Binding(get:{vm.engine?.audio_format ?? c.audio_format},set:{vm.engine?.audio_format=$0})) {
+                            Text("WAV").tag("wav");Text("MP3").tag("mp3")
+                        }
+                        Stepper("推理步数：\(vm.engine?.steps ?? c.steps)",value:Binding(get:{vm.engine?.steps ?? c.steps},set:{vm.engine?.steps=$0}),in:1...100)
+                    }
                 }
-                Picker("设备",selection:Binding(get:{vm.engine?.device ?? c.device},set:{vm.engine?.device=$0})) {
-                    Text("自动（Apple Silicon）").tag("auto");Text("CPU").tag("cpu")
+                Button("保存模型配置"){vm.perform("saveModels")}.buttonStyle(.borderedProminent).tint(purple).disabled(vm.working || vm.status.busy==true || vm.status.health != true)
+                Text("下一次任务加载新配置；任务运行期间网关拒绝修改。").font(.caption).foregroundStyle(.secondary)
+            } else {
+                surface {
+                    VStack(alignment:.leading,spacing:10){
+                        Image(systemName:"cpu").font(.system(size:30)).foregroundStyle(purple)
+                        Text("尚未读取模型").font(.title3.weight(.medium))
+                        Text("连接网关后读取配置，无需再次下载模型。").foregroundStyle(.secondary)
+                    }
                 }
-                Picker("精度",selection:Binding(get:{vm.engine?.dtype ?? c.dtype},set:{vm.engine?.dtype=$0})) {
-                    ForEach(["auto","float32","float16","bfloat16"],id:\.self){Text($0).tag($0)}
-                }
-                Picker("音频格式",selection:Binding(get:{vm.engine?.audio_format ?? c.audio_format},set:{vm.engine?.audio_format=$0})) {
-                    Text("WAV").tag("wav");Text("MP3").tag("mp3")
-                }
-                Stepper("推理步数：\(vm.engine?.steps ?? c.steps)",value:Binding(get:{vm.engine?.steps ?? c.steps},set:{vm.engine?.steps=$0}),in:1...100)
-                Button("保存模型配置"){vm.perform("saveModels")}.buttonStyle(.borderedProminent).tint(purple).disabled(vm.working || vm.status.busy == true)
-                Text("保存后由网关在下一任务加载模型；任务执行中禁止修改。").font(.caption).foregroundStyle(.secondary)
-            } else {Text("先读取正在运行的网关配置。").foregroundStyle(.secondary)}
+            }
+        }
+    }
+    var logsPane: some View {
+        VStack(alignment:.leading,spacing:15) {
+            HStack {
+                Picker("日志",selection:Binding(get:{vm.settings.logKind ?? "engine"},set:{vm.settings.logKind=$0})) {
+                    Text("创作引擎").tag("engine");Text("网关输出").tag("gateway");Text("网关错误").tag("error")
+                }.pickerStyle(.segmented)
+                Button("刷新"){vm.perform("logs")}.disabled(vm.working)
+                Button("打开原文件"){vm.openLogs()}
+            }
+            ScrollView([.vertical,.horizontal]) {
+                Text(vm.logText).font(.system(size:12,design:.monospaced)).foregroundStyle(Color(red:0.84,green:0.85,blue:0.9))
+                    .textSelection(.enabled).frame(maxWidth:.infinity,alignment:.topLeading).padding(16)
+            }.frame(minHeight:380).background(Color(red:0.095,green:0.085,blue:0.13),in:RoundedRectangle(cornerRadius:13))
+            Text("仅显示最近 400 行，自动遮盖已知访问密钥。原始日志可能含敏感信息，请勿直接分享。").font(.caption).foregroundStyle(.secondary)
         }
     }
 }
-@main @MainActor struct MUSEServerApp: App {
-    var body: some Scene {WindowGroup("MUSE Server"){Dashboard()}.defaultSize(width:720,height:600)}
+@main @MainActor struct MUSEServerApp:App {
+    var body:some Scene { WindowGroup("MUSE Server"){Dashboard()}.defaultSize(width:1040,height:760) }
 }
