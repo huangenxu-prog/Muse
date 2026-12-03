@@ -14,7 +14,7 @@ String workVersion(Work w){
   final d=w['draft'];
   if(d is! Map)return '原始版本';
   final style=(d['template_name']??d['style']??'自动').toString();
-  final label=style=='自动'?'自由风格':style=='自定义'?(d['custom']??style).toString():style;
+  final label=style=='自动'?'自由风格':style=='自定义'?(d['custom']??style).toString():displayStyle(style);
   final voice=d['instrumental']==true?'纯音乐':(d['voice']??'自动').toString()=='自动'?'自动人声':d['voice'].toString();
   return '$label · $voice';
 }
