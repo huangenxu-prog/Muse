@@ -168,9 +168,13 @@ class _ShareVideoState extends State<ShareVideoPage>{
       ]))));
     }));
   }
-  @override Widget build(BuildContext context)=>PopScope(canPop:!busy,child:Scaffold(backgroundColor:_pale,appBar:AppBar(
+  void requestClose(){
+    if(busy){final messenger=ScaffoldMessenger.of(context);messenger.hideCurrentSnackBar();messenger.showSnackBar(const SnackBar(content:Text('正在制作音乐视频，完成后即可返回。')));return;}
+    Navigator.pop(context);
+  }
+  @override Widget build(BuildContext context)=>PopScope(canPop:!busy,onPopInvokedWithResult:(didPop,_){if(!didPop&&busy)requestClose();},child:Scaffold(backgroundColor:_pale,appBar:AppBar(
     backgroundColor:_pale,surfaceTintColor:Colors.transparent,centerTitle:true,
-    leading:IconButton(onPressed:busy?null:()=>Navigator.pop(context),icon:const Icon(Icons.arrow_back_ios_new,color:_purple,size:19)),
+    leading:IconButton(tooltip:'返回',onPressed:requestClose,icon:const Icon(Icons.arrow_back_ios_new,color:_purple,size:19)),
     title:const Text('分享作品',style:TextStyle(color:_heading,fontSize:19,fontWeight:FontWeight.w500)),
     actions:[TextButton(onPressed:busy||loading||length<=0?null:play,child:Text(previewing?'停止':'预览',style:const TextStyle(color:_muted,fontSize:14)))]),
     body:SafeArea(child:SingleChildScrollView(controller:scroll,padding:const EdgeInsets.fromLTRB(20,16,20,24),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
@@ -233,12 +237,12 @@ class _ClipSelectionPageState extends State<_ClipSelectionPage>{
       await widget.previewClip(start,length);
       if(!mounted||!playing){await widget.stopPreview();return;}
       timer=Timer(Duration(milliseconds:(length*1000).round()),()=>unawaited(stop()));
-    }catch(e){if(mounted)setState((){playing=false;error=e.toString();});}
+    }catch(e){if(mounted)setState((){playing=false;error=friendlyCreationError(e,fallback:'暂时无法试听这个片段，请重试。');});}
   }
   void change(double value){if(playing)return;setState(()=>start=value.clamp(0,maxStart).toDouble());}
   @override void dispose(){timer?.cancel();if(playing)unawaited(widget.stopPreview());super.dispose();}
   @override Widget build(BuildContext context)=>Scaffold(backgroundColor:_pale,
-    appBar:AppBar(backgroundColor:_pale,surfaceTintColor:Colors.transparent,centerTitle:true,title:const Text('选择精彩片段',style:TextStyle(color:_heading,fontSize:19,fontWeight:FontWeight.w500))),
+    appBar:AppBar(backgroundColor:_pale,surfaceTintColor:Colors.transparent,centerTitle:true,leading:IconButton(tooltip:'返回分享',onPressed:()=>Navigator.pop(context),icon:const Icon(Icons.arrow_back_ios_new,color:_purple,size:19)),title:const Text('选择精彩片段',style:TextStyle(color:_heading,fontSize:19,fontWeight:FontWeight.w500))),
     body:SafeArea(child:ListView(padding:const EdgeInsets.fromLTRB(20,18,20,24),children:[
       Text(widget.title,textAlign:TextAlign.center,style:const TextStyle(fontSize:16,color:_muted)),
       const SizedBox(height:10),Text(_clock(start)+' — '+_clock(start+length),textAlign:TextAlign.center,style:const TextStyle(color:_purple,fontSize:29,fontWeight:FontWeight.w500)),
@@ -357,13 +361,17 @@ class _ExportPageState extends State<ExportPage>{
     }catch(e){if(mounted)setState(()=>error='文件已准备好，分享未完成，可以再次分享。');}
     finally{if(mounted)setState(()=>sharing=false);}
   }
+  void requestClose(){
+    if(busy){final messenger=ScaffoldMessenger.of(context);messenger.hideCurrentSnackBar();messenger.showSnackBar(const SnackBar(content:Text('正在准备文件，完成后即可关闭。')));return;}
+    Navigator.pop(context);
+  }
   @override Widget build(BuildContext context){
     final mp3=widget.file.path.toLowerCase().endsWith('.mp3');
     final duration=widget.work['duration'];
     final draft=widget.work['draft'];
     final style=draft is Map?displayStyle((draft['template_name']??draft['style']??'').toString()):'';
     final meta=[if(duration is num)_clock(duration.toDouble()),if(style.isNotEmpty)style].join(' · ');
-    return PopScope(canPop:!busy,child:Scaffold(backgroundColor:_pale,appBar:AppBar(backgroundColor:_pale,surfaceTintColor:Colors.transparent,automaticallyImplyLeading:false,centerTitle:true,title:const Text('导出作品',style:TextStyle(fontSize:19,color:_heading,fontWeight:FontWeight.w500)),actions:[IconButton(onPressed:busy?null:()=>Navigator.pop(context),icon:const Icon(Icons.close,color:_subtle,size:20))]),
+    return PopScope(canPop:!busy,onPopInvokedWithResult:(didPop,_){if(!didPop&&busy)requestClose();},child:Scaffold(backgroundColor:_pale,appBar:AppBar(backgroundColor:_pale,surfaceTintColor:Colors.transparent,automaticallyImplyLeading:false,centerTitle:true,title:const Text('导出作品',style:TextStyle(fontSize:19,color:_heading,fontWeight:FontWeight.w500)),actions:[IconButton(tooltip:'关闭导出',onPressed:requestClose,icon:const Icon(Icons.close,color:_subtle,size:20))]),
       body:SafeArea(child:ListView(padding:const EdgeInsets.fromLTRB(20,22,20,24),children:[
         Text(widget.work['name'].toString(),textAlign:TextAlign.center,style:const TextStyle(fontSize:23,color:_heading,fontWeight:FontWeight.w600)),
         const SizedBox(height:8),if(meta.isNotEmpty)Text(meta,textAlign:TextAlign.center,style:const TextStyle(color:_muted,fontSize:14)),
@@ -404,12 +412,12 @@ class _CoverCaptureDialogState extends State<_CoverCaptureDialog>{
       if(!mounted)return;
       final result=await MuseMedia.capture(key,widget.name);
       if(mounted)Navigator.pop(context,result);
-    }catch(e){if(mounted)setState(()=>error=e.toString());}
+    }catch(e){if(mounted)setState(()=>error=friendlyCreationError(e,fallback:'封面未能保存，请再试一次。'));}
   }
   @override Widget build(BuildContext context)=>AlertDialog(
     title:Text(error==null?'正在准备封面':'封面导出失败'),
     content:Column(mainAxisSize:MainAxisSize.min,children:[
       RepaintBoundary(key:key,child:SizedBox(width:190,height:190,child:widget.cover)),
-      const SizedBox(height:14),if(error==null)const CircularProgressIndicator()else Text(error!)
-    ]),actions:error==null?null:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('关闭'))]);
+      const SizedBox(height:14),if(error==null)...[const CircularProgressIndicator(color:_purple),const SizedBox(height:10),const Text('正在为你的作品准备封面。',textAlign:TextAlign.center,style:TextStyle(color:_muted,fontSize:13))]else Text(error!,textAlign:TextAlign.center)
+    ]),actions:[TextButton(onPressed:()=>Navigator.pop(context),child:Text(error==null?'取消':'关闭'))]);
 }
