@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart' show CupertinoSwitch;
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:just_audio/just_audio.dart';
@@ -1108,39 +1109,159 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         trailing:Icon(Icons.chevron_right,color:subtle,size:20),onTap:()=>setState(()=>customCreation=true)),
     ]);
   Widget createPage()=>customCreation?customPage():ideaPage();
-  Widget customPage()=>Column(children:[
-    Expanded(child:ListView(keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,padding:const EdgeInsets.fromLTRB(20,8,20,18),children:[
-      Row(children:[IconButton(tooltip:'返回灵感创作',onPressed:()=>setState(()=>customCreation=false),icon:Icon(Icons.arrow_back_ios_new,size:18,color:accent)),Expanded(child:Text('自定义创作',textAlign:TextAlign.center,style:TextStyle(fontSize:20,fontWeight:FontWeight.w700,color:heading))),TextButton(onPressed:taskActive?null:newDraft,child:const Text('重置'))]),
-      const SizedBox(height:14),toggle('模板创作','自由创作',templateMode,taskActive?null:switchCreationMode),const SizedBox(height:20),
+  // Custom creation uses its own compact form controls, leaving other pages unchanged.
+  Widget customField(TextEditingController controller,String hint,{int lines=3,int? limit,EdgeInsets padding=const EdgeInsets.all(13),bool embedded=false}) =>
+    TextField(controller:controller,minLines:lines,maxLines:lines,maxLength:limit,
+      enabled:!taskActive,onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),
+      textInputAction:lines>1?TextInputAction.newline:TextInputAction.done,
+      onSubmitted:(_)=>FocusManager.instance.primaryFocus?.unfocus(),
+      style:TextStyle(fontSize:14,height:1.45,color:ink),
+      decoration:InputDecoration(hintText:hint,hintStyle:TextStyle(color:subtle,fontSize:14),
+        filled:!embedded,fillColor:Colors.white,isDense:true,contentPadding:padding,counterText:'',
+        border:OutlineInputBorder(borderRadius:BorderRadius.circular(18),borderSide:BorderSide.none)));
+  Widget customCard(Widget child,{EdgeInsets padding=const EdgeInsets.symmetric(horizontal:12,vertical:6)}) =>
+    Container(decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(18)),padding:padding,child:child);
+  Widget customLabel(String label,{Widget? trailing})=>Padding(
+    padding:const EdgeInsets.only(bottom:8),child:Row(children:[
+      Expanded(child:Text(label,style:TextStyle(fontSize:16,fontWeight:FontWeight.w500,color:heading))),
+      if(trailing!=null)trailing
+    ]));
+  Widget customChip(String label,bool selected,VoidCallback? tap,{bool mode=false}) =>
+    Semantics(button:true,selected:selected,child:Material(color:selected?accent:tint,
+      borderRadius:BorderRadius.circular(mode?12:24),child:InkWell(
+        borderRadius:BorderRadius.circular(mode?12:24),
+        onTap:tap==null?null:(){FocusManager.instance.primaryFocus?.unfocus();tap();},
+        child:Padding(padding:EdgeInsets.symmetric(vertical:mode?9:8,horizontal:3),
+          child:Center(child:Text(label,style:TextStyle(fontSize:14,fontWeight:FontWeight.w400,color:selected?Colors.white:muted)))))));
+  Widget customInlineAction(String label,VoidCallback? tap,{IconData? icon})=>TextButton(
+    style:TextButton.styleFrom(foregroundColor:accent,minimumSize:const Size(44,40),
+      padding:const EdgeInsets.symmetric(horizontal:2),tapTargetSize:MaterialTapTargetSize.shrinkWrap),
+    onPressed:tap,child:Row(mainAxisSize:MainAxisSize.min,children:[
+      if(icon!=null)...[_MuseHomeIcon(icon:icon,color:tap==null?subtle:accent,size:17),const SizedBox(width:6)],
+      Text(label,style:const TextStyle(fontSize:14,fontWeight:FontWeight.w400))
+    ]));
+  Future<void> customSelect<T>(String label,T value,List<T> values,String Function(T) display,ValueChanged<T> onChange)async {
+    if(taskActive)return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    final next=await showModalBottomSheet<T>(context:context,showDragHandle:true,backgroundColor:Colors.white,
+      builder:(c)=>SafeArea(child:ListView(shrinkWrap:true,padding:const EdgeInsets.fromLTRB(20,0,20,12),children:[
+        Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Text(label,style:TextStyle(fontSize:18,fontWeight:FontWeight.w500,color:heading))),
+        for(final v in values)ListTile(title:Text(display(v),style:TextStyle(color:heading)),
+          trailing:v==value?Icon(Icons.check,color:accent):null,onTap:()=>Navigator.pop(c,v))
+      ])));
+    if(next!=null&&mounted&&!taskActive)onChange(next);
+  }
+  String customDurationLabel(int v)=>v<60?'$v 秒':'${v~/60} 分钟';
+  Widget customOption(IconData icon,String label,String value,VoidCallback? tap)=>InkWell(
+    onTap:tap,borderRadius:BorderRadius.circular(10),child:Padding(
+      padding:const EdgeInsets.symmetric(vertical:13,horizontal:1),child:Row(children:[
+        Icon(icon,color:muted,size:19),const SizedBox(width:10),
+        Expanded(child:Text(label,style:TextStyle(fontSize:16,fontWeight:FontWeight.w400,color:heading))),
+        Text(value,style:TextStyle(fontSize:15,color:muted)),const SizedBox(width:7),
+        Icon(Icons.chevron_right,color:subtle,size:18)
+      ])));
+  Widget customDivider()=>const Divider(height:1,thickness:0.7,color:Color(0xffeee8f3));
+  Widget customPage()=>ListView(
+    keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,
+    padding:const EdgeInsets.fromLTRB(20,4,20,12),children:[
+      Row(children:[
+        SizedBox(width:48,child:IconButton(tooltip:'返回灵感创作',onPressed:()=>setState(()=>customCreation=false),icon:Icon(Icons.arrow_back_ios_new,size:17,color:heading))),
+        Expanded(child:Text('自定义创作',textAlign:TextAlign.center,style:TextStyle(fontSize:20,fontWeight:FontWeight.w500,color:heading))),
+        SizedBox(width:48,child:TextButton(style:TextButton.styleFrom(padding:EdgeInsets.zero,foregroundColor:muted),onPressed:taskActive?null:newDraft,child:const Text('重置')))
+      ]),
+      const SizedBox(height:10),
+      Row(children:[
+        Expanded(child:customChip('模板创作',templateMode,taskActive?null:()=>switchCreationMode(true),mode:true)),
+        const SizedBox(width:8),
+        Expanded(child:customChip('自由创作',!templateMode,taskActive?null:()=>switchCreationMode(false),mode:true))
+      ]),
+      const SizedBox(height:14),
       if(templateMode)...[
-        sectionLabel('创作模板',trailing:IconButton(tooltip:'刷新模板',onPressed:loadingTemplates?null:refreshTemplates,icon:Icon(Icons.refresh,color:accent,size:18))),
-        panel(ListTile(contentPadding:EdgeInsets.zero,leading:CircleAvatar(backgroundColor:tint,child:Icon(Icons.music_note,color:accent)),title:Text(templateTitle,style:TextStyle(color:heading,fontWeight:FontWeight.w600)),subtitle:Text(selectedTemplate?['scene']?.toString()??(loadingTemplates?'正在读取模板…':'从服务器获取模板')),trailing:const Icon(Icons.keyboard_arrow_down),onTap:selectTemplate)),
+        customLabel('创作模板',trailing:customInlineAction('刷新',loadingTemplates||taskActive?null:refreshTemplates,icon:Icons.refresh)),
+        customCard(InkWell(borderRadius:BorderRadius.circular(12),onTap:taskActive?null:selectTemplate,
+          child:Padding(padding:const EdgeInsets.symmetric(vertical:7),child:Row(children:[
+            Container(width:44,height:44,decoration:BoxDecoration(color:tint,borderRadius:BorderRadius.circular(12)),
+              alignment:Alignment.center,child:_MuseHomeIcon(icon:Icons.music_note_outlined,color:accent,size:22)),
+            const SizedBox(width:10),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text(templateTitle,style:TextStyle(color:heading,fontSize:16,fontWeight:FontWeight.w500)),
+              const SizedBox(height:4),
+              Text(selectedTemplate?['scene']?.toString()??(loadingTemplates?'正在读取模板…':templates.isEmpty?'从服务器获取模板':'${templates.length} 套预设 · 一键应用'),
+                style:TextStyle(fontSize:12,color:muted),maxLines:2,overflow:TextOverflow.ellipsis)
+            ])),Icon(Icons.keyboard_arrow_down,color:accent,size:20)
+          ])))),
         if(templateStatus.isNotEmpty)Padding(padding:const EdgeInsets.only(top:6),child:Text(templateStatus,style:TextStyle(color:subtle,fontSize:11))),
-        const SizedBox(height:16),sectionLabel('创作主题'),field(themeTopic,'一个故事、一段回忆、此刻的心情……',lines:3,limit:100),
-        const SizedBox(height:10),panel(ListTile(contentPadding:EdgeInsets.zero,leading:Icon(Icons.auto_awesome,color:accent),title:Text(preparingTemplate?'正在完善音乐描述…':'智能完善音乐描述与歌词',style:TextStyle(color:accent,fontWeight:FontWeight.w600)),trailing:const Icon(Icons.chevron_right),onTap:taskActive?null:()=>draftLyricAction(composeFirst:true))),
-        const SizedBox(height:14),sectionLabel('音乐描述',trailing:Text('可编辑',style:TextStyle(color:subtle,fontSize:12))),field(prompt,'模板生成的音乐描述',lines:3),
-        if(templateNotice.isNotEmpty)Text('模板骨架不会直接作为成品歌词提交。',style:TextStyle(color:subtle,fontSize:11)),
+        const SizedBox(height:14),customLabel('创作主题'),
+        customCard(Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          customField(themeTopic,'描述你的主题、故事或此刻的心情……',lines:3,limit:100,embedded:true,padding:const EdgeInsets.symmetric(vertical:7)),
+          Align(alignment:Alignment.centerRight,child:customInlineAction(preparingTemplate?'正在完善…':'智能完善',taskActive?null:()=>draftLyricAction(composeFirst:true),icon:Icons.auto_awesome_outlined))
+        ])),
+        const SizedBox(height:14),customLabel('音乐描述',trailing:Text('模板预填 · 可修改',style:TextStyle(color:subtle,fontSize:12))),
+        customField(prompt,'模板生成的音乐描述',lines:3),
+        if(templateNotice.isNotEmpty)Padding(padding:const EdgeInsets.only(top:4),child:Text('模板骨架不会直接作为成品歌词提交。',style:TextStyle(color:subtle,fontSize:11))),
       ]else...[
-        sectionLabel('音乐描述'),field(prompt,'描述想创作的音乐、情绪、场景、乐器…',lines:3,limit:500),const SizedBox(height:16),
-        sectionLabel('音乐风格',trailing:Text('可多选',style:TextStyle(fontSize:12,color:subtle))),
-        LayoutBuilder(builder:(context,c)=>Wrap(spacing:8,runSpacing:8,children:styles.map((v)=>SizedBox(width:(c.maxWidth-(c.maxWidth<310?16:24))/(c.maxWidth<310?3:4),child:choice(v,selectedStyles.contains(v),taskActive?null:()=>setState(()=>toggleStyle(v))))).toList())),
-        if(selectedStyles.contains('自定义'))...[const SizedBox(height:8),field(custom,'输入音乐风格',lines:1)]
+        customLabel('音乐描述'),
+        customField(prompt,'描述你的主题、故事或此刻的心情……',lines:3,limit:500),
+        const SizedBox(height:14),
+        customLabel('音乐风格',trailing:Text('可多选',style:TextStyle(fontSize:12,color:subtle))),
+        LayoutBuilder(builder:(context,c)=>Wrap(spacing:8,runSpacing:8,children:styles.map((v)=>SizedBox(
+          width:(c.maxWidth-24)/4,child:customChip(v,selectedStyles.contains(v),taskActive?null:()=>setState(()=>toggleStyle(v))))).toList())),
+        if(selectedStyles.contains('自定义'))...[const SizedBox(height:8),customField(custom,'输入音乐风格',lines:1)]
       ],
-      const SizedBox(height:18),sectionLabel('歌词',trailing:Row(mainAxisSize:MainAxisSize.min,children:[Text('纯音乐',style:TextStyle(fontSize:13,color:muted)),Switch(value:instrumental,onChanged:taskActive?null:(v)=>setState((){instrumental=v;scheduleDraft();}))])),
+      const SizedBox(height:13),
+      customLabel('歌词',trailing:Row(mainAxisSize:MainAxisSize.min,children:[
+        Text('纯音乐',style:TextStyle(fontSize:14,color:muted)),const SizedBox(width:8),
+        SizedBox(width:44,height:32,child:Center(child:Transform.scale(scale:.82,child:CupertinoSwitch(
+          value:instrumental,activeTrackColor:accent,inactiveTrackColor:const Color(0xffded8e8),
+          onChanged:taskActive?null:(v)=>setState((){instrumental=v;scheduleDraft();})))))
+      ])),
       if(!instrumental)...[
-        panel(Column(children:[field(lyrics,'输入歌词，或者交给 AI……',lines:5),const Divider(height:1),
-          Row(children:[TextButton.icon(onPressed:taskActive?null:()=>draftLyricAction(),icon:const Icon(Icons.auto_awesome,size:18),label:const Text('AI 帮我写')),const Spacer(),TextButton(onPressed:taskActive?null:editLyrics,child:const Text('全屏编辑'))]),
-          if(previousLyrics!=null)TextButton(onPressed:taskActive?null:(){setState((){final old=lyrics.text;lyrics.text=previousLyrics!;previousLyrics=old;});},child:const Text('撤销替换'))])),
+        customCard(Column(children:[
+          customField(lyrics,'写下自己的歌词，或者交给 AI……',lines:4,embedded:true,padding:const EdgeInsets.fromLTRB(0,7,0,9)),
+          customDivider(),
+          Row(children:[
+            customInlineAction('AI 帮我写',taskActive?null:()=>draftLyricAction(),icon:Icons.auto_awesome_outlined),
+            const Spacer(),customInlineAction('全屏编辑',taskActive?null:editLyrics)
+          ]),
+          if(previousLyrics!=null)customInlineAction('撤销替换',taskActive?null:(){setState((){final old=lyrics.text;lyrics.text=previousLyrics!;previousLyrics=old;});})
+        ])),
       ],
-      const SizedBox(height:18),sectionLabel('演绎方式'),
-      panel(Column(children:[
-        if(!instrumental)...[Row(children:[Icon(Icons.mic_none,color:muted),const SizedBox(width:10),Expanded(child:title('演唱人声')),DropdownButtonHideUnderline(child:DropdownButton<String>(value:voice,items:['自动','男声','女声','男女合唱'].map((v)=>DropdownMenuItem(value:v,child:Text(v,style:TextStyle(color:muted)))).toList(),onChanged:taskActive?null:(v)=>setState((){voice=v!;scheduleDraft();}))) ]),const Divider(height:1)],
-        Row(children:[Icon(Icons.schedule,color:muted),const SizedBox(width:10),Expanded(child:title('歌曲时长')),SizedBox(width:110,child:durationChoice(duration,(v){if(!taskActive)setState((){duration=v;scheduleDraft();});}))])
-      ])),const SizedBox(height:12),
-      panel(ExpansionTile(tilePadding:EdgeInsets.zero,leading:Icon(Icons.album_outlined,color:muted),title:Text('作品名称与署名',style:TextStyle(color:heading,fontSize:14)),subtitle:Text('选填',style:TextStyle(color:subtle,fontSize:12)),children:[field(songName,'歌曲名称',lines:1,limit:60),const SizedBox(height:8),field(author,'你的名字',lines:1,limit:60)]))
-    ])),
-    if(!keyboardOpen)Padding(padding:const EdgeInsets.fromLTRB(20,6,20,10),child:primaryAction(taskActive?'查看创作进度':'开始创作',currentJob!=null?()=>showTask():taskActive||!ready?null:startCustom))
-  ]);
+      const SizedBox(height:14),customLabel('演绎方式'),
+      customCard(Column(children:[
+        if(!instrumental)...[
+          customOption(Icons.mic_none,'演唱人声',voice,taskActive?null:()=>customSelect<String>('演唱人声',voice,['自动','男声','女声','男女合唱'],(v)=>v,(v)=>setState((){voice=v;scheduleDraft();}))),
+          customDivider()
+        ],
+        customOption(Icons.schedule,'歌曲时长',customDurationLabel(duration),taskActive?null:()=>customSelect<int>('歌曲时长',duration,[15,30,60,120,180,300],customDurationLabel,(v)=>setState((){duration=v;scheduleDraft();})))
+      ])),
+      const SizedBox(height:8),
+      Theme(data:Theme.of(context).copyWith(dividerColor:Colors.transparent),child:ExpansionTile(
+        key:const PageStorageKey('custom-credit'),
+        tilePadding:const EdgeInsets.symmetric(horizontal:8),childrenPadding:const EdgeInsets.only(bottom:8),
+        shape:const Border(),collapsedShape:const Border(),minTileHeight:48,
+        iconColor:subtle,collapsedIconColor:subtle,
+        leading:Icon(Icons.album_outlined,color:muted,size:20),
+        title:Row(children:[
+          Expanded(child:Text('作品名称与署名',style:TextStyle(color:heading,fontSize:16,fontWeight:FontWeight.w400))),
+          Text('选填',style:TextStyle(color:subtle,fontSize:12))
+        ]),
+        children:[
+          customCard(Column(children:[
+            customField(songName,'歌曲名称',lines:1,limit:60,embedded:true,padding:const EdgeInsets.symmetric(vertical:9)),
+            customDivider(),
+            customField(author,'你的名字',lines:1,limit:60,embedded:true,padding:const EdgeInsets.symmetric(vertical:9))
+          ]))
+        ])),
+      const SizedBox(height:10),
+      if(!keyboardOpen)SizedBox(width:double.infinity,height:52,child:FilledButton(
+        style:FilledButton.styleFrom(backgroundColor:accent,foregroundColor:Colors.white,
+          disabledBackgroundColor:accent.withValues(alpha:.65),disabledForegroundColor:Colors.white,
+          shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),
+        onPressed:currentJob!=null?()=>showTask():taskActive||!ready?null:startCustom,
+        child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+          const _MuseHomeIcon(icon:Icons.auto_awesome_outlined,color:Colors.white,size:20),
+          const SizedBox(width:7),Text(taskActive?'查看创作进度':'开始创作',style:const TextStyle(fontSize:16,fontWeight:FontWeight.w500))
+        ])))
+    ]);
   Widget lyricsPage()=>ListView(keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,padding:const EdgeInsets.fromLTRB(20,12,20,24),children:[
     Row(children:[Expanded(child:Text('AI 写歌词',style:TextStyle(fontSize:27,fontWeight:FontWeight.w700,color:heading))),IconButton(tooltip:'歌词历史',onPressed:showLyricHistory,icon:Icon(Icons.history,color:accent))]),const SizedBox(height:12),
     Container(padding:const EdgeInsets.all(20),decoration:BoxDecoration(borderRadius:BorderRadius.circular(18),gradient:LinearGradient(colors:[tint,const Color(0xfff1e9fc)])),child:Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('把心事，写成诗。',style:TextStyle(fontSize:22,fontWeight:FontWeight.w600,color:heading)),const SizedBox(height:8),Text('那些说不出口的话，让歌词替你表达。',style:TextStyle(fontSize:12,color:muted))])),Icon(Icons.history_edu,size:58,color:const Color(0xff9770ce))])),
