@@ -1,10 +1,17 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:muse/muse_media.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:muse/main.dart';
 import 'visual_test_support.dart';
+
+class _VisualPathProvider extends PathProviderPlatform {
+  @override Future<String?> getApplicationDocumentsPath() async => '/visual-fixtures';
+}
 
 const sampleLyrics = '[Verse]\n城市的灯火 装进旧背包\n沿着海岸线 慢慢地寻找\n那些没说完 遗忘的拥抱\n就让晚风替我 轻轻收藏\n\n[Chorus]\n夏夜的海风 吹散了孤单\n让所有故事 都有个答案\n不再问远方 还有多遥远\n只愿这一刻 心里有晴天';
 const templateNames = ['梦幻独立流行','抒情流行','民谣叙事','电子舞曲','说唱','摇滚','古风'];
@@ -76,6 +83,21 @@ Future<void> finishStudio(WidgetTester tester) async {
 void main(){
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadVisualFonts);
+  final originalPaths=PathProviderPlatform.instance;
+  final messenger=TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  setUp((){
+    PathProviderPlatform.instance=_VisualPathProvider();
+    // Controlled waveform fixture: this asserts the UI renders the native response,
+    // not that iOS audio decoding has been exercised by a widget test.
+    messenger.setMockMethodCallHandler(MuseMedia.channel,(call) async {
+      if(call.method=='audioInfo')return <String,dynamic>{'duration':180.0,'samples':List<double>.generate(600,(i)=>.15+((i*7)%19)/24)};
+      throw PlatformException(code:'UNEXPECTED_TEST_CALL',message:call.method);
+    });
+  });
+  tearDown((){
+    PathProviderPlatform.instance=originalPaths;
+    messenger.setMockMethodCallHandler(MuseMedia.channel,null);
+  });
   testWidgets('production homepage, template and free form, works, detail, lyrics render without overflow',(tester)async{
     final (root,studio)=await mountStudio(tester);
     expect(find.text('寻找一点灵感'),findsOneWidget);
@@ -174,6 +196,8 @@ void main(){
     await tester.pump(const Duration(milliseconds:450));
     expect(find.text('属于你的音乐，诞生了。'),findsOneWidget);
     expect(find.byType(BottomSheet),findsNothing,reason:'Approved creation routes must be full-screen, not a bottom sheet');
+    await tester.pump(const Duration(milliseconds:350));
+    expect(find.byKey(const ValueKey('completed-audio-waveform')),findsOneWidget);
     await capture(tester,root,'04-completed');
     await reveal(tester,find.text('分享作品').last);
     await tester.pump();
