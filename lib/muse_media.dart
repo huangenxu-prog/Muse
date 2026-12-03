@@ -46,7 +46,9 @@ class ShareVideoPage extends StatefulWidget{
   final Future<void> Function(double,double) previewClip;
   final Future<void> Function() stopPreview;
   final Stream<Duration>? positions;
-  const ShareVideoPage({super.key,required this.work,required this.file,required this.cover,required this.previewClip,required this.stopPreview,this.positions});
+  final Future<File> Function(GlobalKey,File,double,double)? renderVideo;
+  final Future<void> Function(BuildContext,File)? shareVideo;
+  const ShareVideoPage({super.key,required this.work,required this.file,required this.cover,required this.previewClip,required this.stopPreview,this.positions,this.renderVideo,this.shareVideo});
   @override State<ShareVideoPage> createState()=>_ShareVideoState();
 }
 class _ShareVideoState extends State<ShareVideoPage>{
@@ -57,6 +59,8 @@ class _ShareVideoState extends State<ShareVideoPage>{
   bool busy=false,loading=true,author=true,lyrics=false,cleanPoster=false,previewing=false;
   int theme=0;
   String? error,customPath;
+  File? generatedVideo;
+  bool sharing=false;
   Timer? previewTimer;
   String get title=>widget.work['name'].toString();
   String get creator=>(widget.work['author']??'').toString();
@@ -76,27 +80,49 @@ class _ShareVideoState extends State<ShareVideoPage>{
     try{await widget.previewClip(start,length);if(!mounted||!previewing){await widget.stopPreview();return;}previewTimer=Timer(Duration(milliseconds:(length*1000).round()),()=>unawaited(stop()));}
     catch(e){if(mounted)setState((){previewing=false;error=e.toString();});}
   }
-  Future<void> generate()async{
-    if(busy||loading||length<=0)return;
-    await stop();if(!mounted)return;
-    setState((){busy=true;cleanPoster=true;error=null;});
+  Future<File> renderVideo(GlobalKey key,File source,double from,double seconds)async{
     File? poster;
     try{
-      if(scroll.hasClients)scroll.jumpTo(0);
       await WidgetsBinding.instance.endOfFrame;
-      poster=await MuseMedia.capture(posterKey,'poster',pixelRatio:3);
-      final path=await MuseMedia.channel.invokeMethod<String>('renderVideo',{'path':widget.file.path,'poster':poster.path,'start':start,'duration':length});
-      if(path==null)throw StateError('没有返回视频文件');
-      if(mounted)await MuseMedia.share(context,File(path),name:_safe(title)+'.mp4',mime:'video/mp4');
-    }catch(e){if(mounted)setState(()=>error=e.toString());}
-    finally{if(poster!=null){try{await poster.delete();}catch(_){}}if(mounted)setState((){busy=false;cleanPoster=false;});}
+      poster=await MuseMedia.capture(key,'poster',pixelRatio:3);
+      final path=await MuseMedia.channel.invokeMethod<String>('renderVideo',{'path':source.path,'poster':poster.path,'start':from,'duration':seconds});
+      if(path==null||path.isEmpty)throw StateError('没有返回视频文件');
+      final file=File(path);
+      if(!await file.exists()||await file.length()==0)throw StateError('生成的视频文件不可用');
+      return file;
+    }finally{
+      if(poster!=null){try{await poster.delete();}catch(_){}}
+    }
   }
+  Future<void> generate()async{
+    if(busy||sharing||loading||length<=0)return;
+    setState((){busy=true;error=null;generatedVideo=null;});
+    try{
+      await stop();if(!mounted)return;
+      setState(()=>cleanPoster=true);
+      if(scroll.hasClients)scroll.jumpTo(0);
+      final file=await (widget.renderVideo??renderVideo)(posterKey,widget.file,start,length);
+      if(mounted)setState(()=>generatedVideo=file);
+    }catch(e){if(mounted)setState(()=>error='视频生成失败：$e');}
+    finally{if(mounted)setState((){busy=false;cleanPoster=false;});}
+  }
+  Future<void> shareGenerated()async{
+    final file=generatedVideo;
+    if(file==null||busy||sharing)return;
+    setState((){sharing=true;error=null;});
+    try{
+      if(widget.shareVideo!=null){await widget.shareVideo!(context,file);}
+      else{await MuseMedia.share(context,file,name:_safe(title)+'.mp4',mime:'video/mp4');}
+    }catch(e){if(mounted)setState(()=>error='视频已生成，分享未完成：$e');}
+    finally{if(mounted)setState(()=>sharing=false);}
+  }
+  void invalidateVideo(){generatedVideo=null;error=null;}
   Future<void> chooseClip()async{
     if(busy||loading||total<=0)return;
     await stop();if(!mounted)return;
     final chosen=await Navigator.push<(double,double)>(context,MaterialPageRoute(builder:(c)=>_ClipSelectionPage(
       title:title,total:total,samples:samples,start:start,length:length,previewClip:widget.previewClip,stopPreview:widget.stopPreview)));
-    if(chosen!=null&&mounted)setState((){start=chosen.$1;clip=chosen.$2;});
+    if(chosen!=null&&mounted)setState((){if(start!=chosen.$1||clip!=chosen.$2)invalidateVideo();start=chosen.$1;clip=chosen.$2;});
   }
   @override void dispose(){previewTimer?.cancel();scroll.dispose();if(previewing)unawaited(widget.stopPreview());super.dispose();}
   Widget rowCard(Widget child)=>Container(padding:const EdgeInsets.symmetric(horizontal:14,vertical:4),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(18)),child:child);
@@ -143,13 +169,13 @@ class _ShareVideoState extends State<ShareVideoPage>{
       poster(),
       const SizedBox(height:22),const Row(children:[Expanded(child:Text('视频风格',style:TextStyle(fontSize:16,color:_heading,fontWeight:FontWeight.w500))),Text('9:16 竖屏',style:TextStyle(color:_subtle,fontSize:13))]),const SizedBox(height:12),
       Row(children:[for(var i=0;i<4;i++)Expanded(child:Padding(padding:EdgeInsets.only(right:i==3?0:8),child:InkWell(onTap:busy?null:()async{
-        if(i==3){final x=await ImagePicker().pickImage(source:ImageSource.gallery,maxWidth:1600,maxHeight:1600);if(x==null||!mounted)return;setState(()=>customPath=x.path);}
-        if(mounted)setState(()=>theme=i);
+        if(i==3){final x=await ImagePicker().pickImage(source:ImageSource.gallery,maxWidth:1600,maxHeight:1600);if(x==null||!mounted)return;setState((){customPath=x.path;invalidateVideo();});}
+        if(mounted)setState((){if(theme!=i)invalidateVideo();theme=i;});
       },child:Column(children:[AspectRatio(aspectRatio:1,child:Container(decoration:BoxDecoration(color:[const Color(0xff655575),const Color(0xff393039),const Color(0xff527062),const Color(0xffede5f7)][i],borderRadius:BorderRadius.circular(12),border:Border.all(color:theme==i?const Color(0xffa782e5):Colors.transparent,width:2)),alignment:Alignment.center,child:Icon([Icons.nights_stay_outlined,Icons.album_outlined,Icons.landscape_outlined,Icons.add_photo_alternate_outlined][i],color:i==3?_purple:Colors.white,size:26))),const SizedBox(height:6),Text(['梦幻','极简','自然','自定义'][i],style:TextStyle(color:theme==i?_purple:_muted,fontSize:13))]))))]),
       const SizedBox(height:16),rowCard(Column(children:[
         option('显示动态歌词',const Icon(Icons.radio_button_unchecked,color:_subtle,size:23),detail:'暂无真实逐句时间轴，暂不可用'),
         const Divider(height:1,thickness:.7,color:Color(0xffeee8f3)),
-        option('显示创作者署名',Icon(author?Icons.check_circle:Icons.radio_button_unchecked,color:author?const Color(0xff242027):_subtle,size:23),tap:busy?null:()=>setState(()=>author=!author)),
+        option('显示创作者署名',Icon(author?Icons.check_circle:Icons.radio_button_unchecked,color:author?const Color(0xff242027):_subtle,size:23),tap:busy?null:()=>setState((){author=!author;invalidateVideo();})),
         const Divider(height:1,thickness:.7,color:Color(0xffeee8f3)),
         option('分享片段',Row(mainAxisSize:MainAxisSize.min,children:[
           Text(loading?'读取中':total<=0?'不可用':length>=total?'完整版':'${length.round()} 秒',style:const TextStyle(color:_muted,fontSize:15)),const SizedBox(width:5),const Icon(Icons.chevron_right,color:_subtle,size:18)
@@ -157,7 +183,15 @@ class _ShareVideoState extends State<ShareVideoPage>{
       ])),
       const SizedBox(height:14),
       if(error!=null)Padding(padding:const EdgeInsets.only(bottom:12),child:SelectableText(error!,style:const TextStyle(color:_muted,fontSize:12))),
-      _mediaPrimary(busy?'正在生成音乐视频…':'生成音乐视频',Icons.movie_creation_outlined,busy||loading||total<=0?null:generate),
+      if(generatedVideo!=null&&!busy)...[
+        const Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+          Icon(Icons.check_circle_outline,color:_purple,size:17),SizedBox(width:6),
+          Text('音乐视频已生成',style:TextStyle(color:_muted,fontSize:14))
+        ]),
+        const SizedBox(height:12),
+        _mediaPrimary('分享音乐视频',Icons.share_outlined,sharing?null:shareGenerated),
+        Center(child:TextButton(onPressed:sharing?null:generate,child:const Text('重新生成',style:TextStyle(color:_muted,fontSize:14))))
+      ]else _mediaPrimary(busy?'正在生成音乐视频…':'生成音乐视频',Icons.movie_creation_outlined,busy||sharing||loading||total<=0?null:generate),
     ])))));
 }
 Widget _mediaPrimary(String label,IconData icon,VoidCallback? action)=>SizedBox(width:double.infinity,height:54,child:FilledButton.icon(
