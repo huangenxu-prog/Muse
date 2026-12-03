@@ -903,7 +903,9 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       ]))));
   }
   Widget ideaPage()=>ListView(keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,
-    padding:const EdgeInsets.fromLTRB(20,18,20,24),children:[
+    padding:const EdgeInsets.fromLTRB(20,8,20,24),children:[
+      const _MuseBanner(),
+      const SizedBox(height:20),
       Text('把今天，写成一首歌。',style:TextStyle(fontSize:27,fontWeight:FontWeight.w700,color:heading,height:1.25)),
       const SizedBox(height:8),Text('每一种心情，都可以有自己的旋律。',style:TextStyle(fontSize:14,color:muted)),
       const SizedBox(height:24),
