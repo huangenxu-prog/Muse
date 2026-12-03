@@ -260,6 +260,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         if(old!=null && mounted)await loadQueue(old,position:Duration(milliseconds:p.getInt('last_position')??0));
       }catch(_){}
       if(job!=null && job['kind']!='lyrics'){await saveMusicJobs();await p.remove('pending_task');}
+      if(pending!=null){upsertLyricAttempt(pending!);await persistLyricHistory();}
       if(mounted){
         unawaited(refreshTemplates());
         final handoff=pending?['quick_music'];
@@ -367,10 +368,44 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if(j['kind']=='lyrics')status=message;
     if(mounted)setState((){});
   }
+  String historyId(Map<String,dynamic> item)=>(item['id']??item['created']??'').toString();
+  String historyPhase(Map<String,dynamic> item){
+    if(pending!=null&&pending!['id']==historyId(item))return (pending!['phase']??'running').toString();
+    return (item['phase']??'succeeded').toString();
+  }
+  bool historyTerminal(Map<String,dynamic> item)=>['succeeded','failed','cancelled','discarded'].contains(historyPhase(item));
+  String historyStatus(Map<String,dynamic> item)=>switch(historyPhase(item)){
+    'succeeded'=>'已完成','failed'=>'创作失败','cancelled'=>'已取消','discarded'=>'已清除任务','cancelling'=>'正在取消','retry'=>'等待恢复','queued'=>'排队中','submitting'=>'正在提交',_=>'创作中'
+  };
+  void upsertLyricAttempt(Map<String,dynamic> job){
+    if(job['kind']!='lyrics')return;
+    final id=job['id'].toString();
+    final payload=Map<String,dynamic>.from(job['payload'] as Map? ?? {});
+    final quick=job['quick_music'];
+    final source=quick is Map?'音乐创作':job['draft_lyrics']==true?'自定义创作':'AI 写歌词';
+    final existing=lyricHistory.where((v)=>historyId(v)==id).firstOrNull;
+    final record=existing??<String,dynamic>{
+      'id':id,'title':shortText((job['description']??payload['prompt']??'未命名').toString(),24),
+      'topic':(job['description']??payload['prompt']??'').toString(),
+      'style':job['lyric_style']??'自动','custom':job['lyric_custom']??'',
+      'emotion':job['lyric_emotion']??'自动','duration':payload['duration'],
+      'lyrics':'','created':job['created']??DateTime.now().toIso8601String(),
+      'source':source,'payload':payload,if(job['retry_of']!=null)'retry_of':job['retry_of']
+    };
+    record['phase']=job['phase']??'submitting';
+    record['message']=job['message']??'';
+    if(job['history_lyrics'] is String)record['lyrics']=job['history_lyrics'];
+    if(isTerminal(job))record['finished']=DateTime.now().toIso8601String();
+    if(existing==null)lyricHistory.insert(0,record);
+  }
+  Future<void> persistLyricHistory()async{
+    final p=prefs??await SharedPreferences.getInstance();
+    if(!await p.setString('lyric_history',jsonEncode(lyricHistory)))throw Exception('无法保存歌词历史');
+  }
   Future<void> finishJob(Map<String,dynamic> j,String phase,String message)async{
     if(isTerminal(j)&&j['phase']!=phase)return;
     updateJob(j,message,phase:phase);
-    if(j['kind']=='lyrics'){await clearPending();}
+    if(j['kind']=='lyrics'){upsertLyricAttempt(j);await persistLyricHistory();if(pending?['id']==j['id'])await clearPending();}
     else{await saveMusicJobs();}
     if(phase=='succeeded'&&mounted){lastFailure=null;await prefs?.remove('last_failure');}
     if(phase=='cancelled'&&mounted&&!taskViewOpen)notify('已取消创作');
@@ -383,7 +418,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     }
     final p=prefs??await SharedPreferences.getInstance();
     if(!await p.setString('pending_task',jsonEncode(job)))throw Exception('无法保存任务');
-    pending=job;
+    pending=job;upsertLyricAttempt(job);await persistLyricHistory();
   }
   Future<void> submitIntent(AceApi a,Map<String,dynamic> job) async{
     if(job['submitted']!=false)return;
@@ -503,24 +538,70 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     }
     await generate();
   }
-  Future<void> showLyricHistory()async{
-    final item=await showModalBottomSheet<Map<String,dynamic>>(context:context,isScrollControlled:true,showDragHandle:true,backgroundColor:pageBg,builder:(c)=>SafeArea(child:ListView(shrinkWrap:true,padding:const EdgeInsets.all(20),children:[
-      Text('歌词历史',style:TextStyle(fontSize:23,color:heading,fontWeight:FontWeight.w600)),const SizedBox(height:12),
-      if(lyricHistory.isEmpty)const Text('还没有保存的歌词'),
-      for(final item in lyricHistory)Padding(padding:const EdgeInsets.only(bottom:8),child:customCard(ListTile(
-        contentPadding:EdgeInsets.zero,title:Text((item['title']??item['topic']).toString(),style:TextStyle(color:heading)),
-        subtitle:Text(item['lyrics'].toString(),maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(color:muted)),
-        trailing:Icon(Icons.chevron_right,color:subtle,size:18),onTap:taskActive?null:()=>Navigator.pop(c,item))))
-    ])));
-    if(!mounted||item==null||taskActive)return;
+  Future<void> deleteLyricHistory(Map<String,dynamic> item)async{
+    if(!historyTerminal(item))return;
+    final id=historyId(item);
     setState((){
-      lyricTopic.text=item['topic'].toString();lyricOutput.text=item['lyrics'].toString();
-      lyricTitle=item['title']?.toString()??'';lyricRecordId=(item['id']??item['created']??'').toString();
-      lyricStyle=item['style']?.toString()??'自动';lyricEmotion=item['emotion']?.toString()??'自动';
-      lyricCustom.text=item['custom']?.toString()??'';
-      lyricDuration=[15,30,60,120,180,300].contains(item['duration'])?item['duration'] as int:60;
+      lyricHistory.removeWhere((v)=>historyId(v)==id);
+      if(lyricRecordId==id){lyricRecordId='';lyricOutput.clear();lyricTitle='';}
+      if(lyricCompletionId==id)lyricCompletionId=null;
+      if(lastFailure?['id']==id)lastFailure=null;
     });
-    await saveDraft();if(mounted)await showLyricResult();
+    if(prefs?.getString('unseen_lyric_completion')==id)await prefs?.remove('unseen_lyric_completion');
+    if(lastFailure==null)await prefs?.remove('last_failure');
+    await persistLyricHistory();await saveDraft();
+  }
+  Future<void> showLyricHistory()async{
+    final choice=await Navigator.push<(Map<String,dynamic>,bool)>(context,MaterialPageRoute(builder:(c)=>Scaffold(
+      backgroundColor:pageBg,appBar:AppBar(backgroundColor:pageBg,surfaceTintColor:Colors.transparent,centerTitle:true,title:Text('歌词历史',style:TextStyle(color:heading,fontSize:18,fontWeight:FontWeight.w500)),leading:IconButton(onPressed:()=>Navigator.pop(c),icon:Icon(Icons.arrow_back_ios_new,color:accent,size:19))),
+      body:SafeArea(child:StatefulBuilder(builder:(c,refresh)=>StreamBuilder<int>(stream:Stream.periodic(const Duration(seconds:1),(i)=>i),builder:(c,tick){
+        return ListView(padding:const EdgeInsets.fromLTRB(20,10,20,24),children:[
+          if(lyricHistory.isEmpty)Padding(padding:const EdgeInsets.all(24),child:Text('还没有创作记录',textAlign:TextAlign.center,style:TextStyle(color:muted))),
+          for(final item in lyricHistory)Padding(padding:const EdgeInsets.only(bottom:10),child:customCard(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Row(children:[
+              Expanded(child:Text((item['title']??item['topic']??'未命名').toString(),maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(color:heading,fontSize:16,fontWeight:FontWeight.w500))),
+              Text(historyStatus(item),style:TextStyle(color:historyPhase(item)=='failed'?const Color(0xffb65e72):muted,fontSize:12)),
+            ]),
+            const SizedBox(height:5),
+            Text(((item['created']??'').toString().replaceFirst('T',' ').split('.').first)+' · '+(item['source']??'AI 写歌词').toString()+(item['retry_of']!=null?' · 再次创作':''),style:TextStyle(color:subtle,fontSize:11)),
+            const SizedBox(height:6),
+            Text(historyPhase(item)=='succeeded'?(isNumberedPinyin((item['lyrics']??'').toString())?'旧记录未保存中文原文':(item['lyrics']??'').toString().replaceAll(RegExp(r'\[[^\]\n]+\]'),'').trim()):(item['message']??historyStatus(item)).toString(),maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(color:muted,fontSize:13)),
+            const SizedBox(height:6),
+            Row(children:[
+              if(historyTerminal(item))...[
+                TextButton(onPressed:()=>Navigator.pop(c,(item,false)),child:Text(historyPhase(item)=='succeeded'&&(item['lyrics']??'').toString().trim().isNotEmpty?'查看歌词':'查看参数')),
+                TextButton(onPressed:()=>Navigator.pop(c,(item,true)),child:const Text('再次创作')),
+                const Spacer(),
+                IconButton(tooltip:'删除记录',icon:const Icon(Icons.delete_outline,color:Color(0xffb65e72),size:19),onPressed:()async{
+                  final yes=await showDialog<bool>(context:c,builder:(d)=>AlertDialog(title:const Text('删除歌词记录？'),content:const Text('仅删除此条歌词历史，不影响已生成的音乐作品。'),actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:const Text('取消')),TextButton(onPressed:()=>Navigator.pop(d,true),child:const Text('删除'))]));
+                  if(yes==true&&mounted){await deleteLyricHistory(item);if(c.mounted)refresh((){});}
+                })
+              ]else TextButton(onPressed:(){if(currentJob!=null){Navigator.pop(c);unawaited(showTask());}},child:const Text('查看进度'))
+            ])
+          ])))
+        ]);
+      })))
+    )));
+    if(!mounted||choice==null)return;
+    final item=choice.$1,retry=choice.$2;
+    if(taskActive){
+      if(!retry&&historyPhase(item)=='succeeded'){
+        await showDialog<void>(context:context,builder:(c)=>AlertDialog(title:Text((item['title']??'歌词作品').toString()),content:SingleChildScrollView(child:SelectableText((item['lyrics']??'').toString())),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('关闭'))]));
+      }else{notifyCreationBusy();}
+      return;
+    }
+    setState((){
+      lyricTopic.text=(item['topic']??'').toString();lyricOutput.text=(item['lyrics']??'').toString();
+      lyricTitle=(item['title']??'').toString();lyricRecordId=historyId(item);
+      lyricStyle=(item['style']??'自动').toString();lyricEmotion=(item['emotion']??'自动').toString();
+      lyricCustom.text=(item['custom']??'').toString();
+      lyricDuration=[15,30,60,120,180,300].contains(item['duration'])?item['duration'] as int:60;
+      tab=2;customCreation=false;
+    });
+    await saveDraft();if(!mounted)return;
+    if(retry){await generateLyrics(historyRetry:item);}
+    else if(historyPhase(item)=='succeeded'&&lyricOutput.text.trim().isNotEmpty){await showLyricResult();}
+    else{notify(historyStatus(item)+'，已恢复创作参数');}
   }
 
   Future<void> generateIdea() async {
@@ -542,13 +623,13 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       'description':text,'name':text.characters.take(20).toString(),'author':author.text.trim(),'draft':snapshot,'group_id':id,'lyric_style':matched==null?'':templateLyricStyle(matched,{'lyrics':matched['lyrics']})};
     await generateLyrics(quick:quick);
   }
-  Future<void> generateLyrics({Map<String,dynamic>? quick,Map<String,dynamic>? draftRequest}) async {
+  Future<void> generateLyrics({Map<String,dynamic>? quick,Map<String,dynamic>? draftRequest,Map<String,dynamic>? historyRetry}) async {
     FocusManager.instance.primaryFocus?.unfocus();
     if(taskActive){notifyCreationBusy();return;}if(!ready)return;
     if(quick==null&&draftRequest==null&&lyricTopic.text.trim().isEmpty){notify('请输入创作主题');return;}
     if(quick==null&&draftRequest==null&&lyricStyle=='自定义'&&lyricCustom.text.trim().isEmpty){notify('请输入歌词风格');return;}
     if(!connectionConfigured){openSettings();notify('请先设置服务器');return;}
-    if(quick==null&&draftRequest==null&&lyricOutput.text.trim().isNotEmpty){
+    if(quick==null&&draftRequest==null&&historyRetry==null&&lyricOutput.text.trim().isNotEmpty){
       final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('重新生成歌词？'),content:const Text('成功后替换当前歌词，失败时保留原文。'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('取消')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('重新生成'))]));
       if(yes!=true||!mounted||taskActive)return;
     }
@@ -558,9 +639,9 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       a=api();
       final lt=templates.where((t)=>t['id']==lyricStyle).firstOrNull;
       final lyricBase=lt==null?(lyricStyle=='自定义'?lyricCustom.text.trim():lyricStyle=='自动'?'':lyricStyle):templateLyricStyle(lt,{'lyrics':lt['lyrics']});
-      final payload=draftRequest??<String,dynamic>{'prompt':shortText((quick?['description']??lyricTopic.text.trim()).toString(),500),'style':shortText(quick!=null?(quick['lyric_style']??'').toString():lyricBase+(lyricEmotion=='自动'?'':'；情绪：'+lyricEmotion),500),'duration':quick!=null?(quick['draft'] as Map)['duration']:lyricDuration,'voice':quick!=null?(quick['draft'] as Map)['voice']??'自动':'自动'};
+      final payload=draftRequest??(historyRetry?['payload'] is Map?Map<String,dynamic>.from(historyRetry!['payload'] as Map):null)??<String,dynamic>{'prompt':shortText((quick?['description']??lyricTopic.text.trim()).toString(),500),'style':shortText(quick!=null?(quick['lyric_style']??'').toString():lyricBase+(lyricEmotion=='自动'?'':'；情绪：'+lyricEmotion),500),'duration':quick!=null?(quick['draft'] as Map)['duration']:lyricDuration,'voice':quick!=null?(quick['draft'] as Map)['voice']??'自动':'自动'};
       await saveConnection();
-      final job=<String,dynamic>{'id':newRequestId(),'submitted':false,'server':serverAddress,'lan_host':localTlsHost,'server_generation':museServerGeneration,'kind':'lyrics','created':DateTime.now().toIso8601String(),'payload':payload,'description':payload['prompt'],'phase':'submitting','message':'正在提交任务…',if(quick!=null)'quick_music':quick,if(draftRequest!=null)'draft_lyrics':true,'lyric_style':lyricStyle,'lyric_emotion':lyricEmotion,'lyric_custom':lyricCustom.text};
+      final job=<String,dynamic>{'id':newRequestId(),'submitted':false,'server':serverAddress,'lan_host':localTlsHost,'server_generation':museServerGeneration,'kind':'lyrics','created':DateTime.now().toIso8601String(),'payload':payload,'description':payload['prompt'],'phase':'submitting','message':'正在提交任务…',if(quick!=null)'quick_music':quick,if(draftRequest!=null)'draft_lyrics':true,'lyric_style':lyricStyle,'lyric_emotion':lyricEmotion,'lyric_custom':lyricCustom.text,if(historyRetry!=null)'retry_of':historyId(historyRetry) else if(quick==null&&draftRequest==null&&lyricRecordId.isNotEmpty&&lyricHistory.any((v)=>historyId(v)==lyricRecordId&&v['topic']==lyricTopic.text.trim()))'retry_of':lyricRecordId};
       await savePending(job);
       if(mounted){setState((){});unawaited(showTask(job));}
       await submitIntent(a,job);
@@ -695,6 +776,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       String value;
       try{value=readableLyrics(result.firstOrNull??<String,dynamic>{});}
       on FormatException catch(e){await finishJob(job,'failed',e.message);return;}
+      job['history_lyrics']=value;upsertLyricAttempt(job);await persistLyricHistory();
       if(job['quick_music'] is Map){
         final seed=job['quick_music'] as Map;
         final music=musicJobs.where((j)=>j['id']==seed['id']).firstOrNull??quickMusicJob(job,value);
@@ -703,7 +785,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         if(mounted&&!isTerminal(music))unawaited(monitorMusic(music));
         return;
       }
-      if(job['draft_lyrics']==true){previousLyrics=lyrics.text;lyrics.text=value;}else{lyricOutput.text=value;lyricTitle=shortText(job['description'].toString(),24);lyricRecordId=job['id'].toString();lyricHistory.insert(0,{'id':lyricRecordId,'title':lyricTitle,'topic':job['description'],'style':job['lyric_style']??'自动','custom':job['lyric_custom']??'','emotion':job['lyric_emotion']??'自动','duration':payload['duration'],'lyrics':value,'created':DateTime.now().toIso8601String()});}
+      if(job['draft_lyrics']==true){previousLyrics=lyrics.text;lyrics.text=value;}else{lyricOutput.text=value;lyricTitle=shortText(job['description'].toString(),24);lyricRecordId=job['id'].toString();}
       await saveDraft();
       if(job['draft_lyrics']!=true){lyricCompletionId=job['id'].toString();await prefs?.setString('unseen_lyric_completion',lyricCompletionId!);}
       await finishJob(job,'succeeded','歌词已生成');
@@ -1047,7 +1129,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Future<void> discardMissing() async {
     final job=pending;if(job==null||busy)return;
     final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('清除本地任务记录？'),content:const Text('仅清除本地记录，不保证服务器任务停止。只有确认服务器不存在此任务时使用。'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('返回')),TextButton(onPressed:()=>Navigator.pop(c,true),child:const Text('清除'))]));
-    if(yes==true&&mounted&&pending==job&&!busy){await clearPending();setState(()=>status='已清除本地任务记录');}
+    if(yes==true&&mounted&&pending==job&&!busy){await finishJob(job,'discarded','已清除本地记录，服务器状态未知');setState(()=>status='已清除本地任务记录');}
   }
   bool openingEngine=false;
   Future<void> modelSettings() async {
@@ -1639,7 +1721,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Future<void> saveLyricResult()async{
     if(lyricRecordId.isEmpty)lyricRecordId=DateTime.now().toIso8601String();
     final existing=lyricHistory.where((v)=>(v['id']??v['created']).toString()==lyricRecordId).firstOrNull;
-    final record=<String,dynamic>{'id':lyricRecordId,'title':lyricTitle,'topic':lyricTopic.text,'style':lyricStyle,'custom':lyricCustom.text,'emotion':lyricEmotion,'duration':lyricDuration,'lyrics':lyricOutput.text};
+    final record=<String,dynamic>{'id':lyricRecordId,'title':lyricTitle,'topic':lyricTopic.text,'style':lyricStyle,'custom':lyricCustom.text,'emotion':lyricEmotion,'duration':lyricDuration,'lyrics':lyricOutput.text,'phase':'succeeded'};
     if(existing==null){record['created']=DateTime.now().toIso8601String();lyricHistory.insert(0,record);}else{existing.addAll(record);}
     await saveDraft();
   }
@@ -1689,7 +1771,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       })));
     }finally{lyricResultOpen=false;}
     if(!mounted)return;
-    if(next=='again'){await generateLyrics();}else if(next=='music'){await useLyrics();}
+    if(next=='again'){final prior=lyricHistory.where((v)=>historyId(v)==lyricRecordId).firstOrNull;await generateLyrics(historyRetry:prior);}else if(next=='music'){await useLyrics();}
   }
   Future<String?> editText(String label,String initial)async{
     var value=initial;
