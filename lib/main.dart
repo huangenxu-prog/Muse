@@ -974,7 +974,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           ]),
           if(running&&job?['phase']!='retry')...[const SizedBox(height:9),ClipRRect(borderRadius:BorderRadius.circular(4),
             child:LinearProgressIndicator(minHeight:3,color:accent.withValues(alpha:.7),backgroundColor:tint,semanticsLabel:'创作状态动画'))]
-        ])))));
+        ])),polish:false));
     });
   }
   final _audioSamples=<String,Future<List<double>>>{};
@@ -987,14 +987,14 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     return Padding(padding:const EdgeInsets.symmetric(vertical:12),child:SizedBox(height:35,width:double.infinity,child:CustomPaint(key:const ValueKey('completed-audio-waveform'),painter:_ResultWaveArt(s.data!))));
   });
   Widget musePrimary(String label,IconData icon,VoidCallback? tap)=>SizedBox(width:double.infinity,height:54,child:FilledButton.icon(
-    style:FilledButton.styleFrom(backgroundColor:accent,foregroundColor:Colors.white,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),
-    onPressed:tap,icon:Icon(icon,size:19),label:Text(label,style:const TextStyle(fontSize:16,fontWeight:FontWeight.w400))));
+    style:FilledButton.styleFrom(backgroundColor:accent,foregroundColor:Colors.white,disabledBackgroundColor:const Color(0xffe6deef),disabledForegroundColor:const Color(0xff9585ad),elevation:0,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),
+    onPressed:tap,icon:Icon(icon,size:19),label:Text(label,style:const TextStyle(fontSize:16,fontWeight:FontWeight.w500))));
   Widget museActionCard(String label,IconData icon,VoidCallback? tap,{String? subtitle})=>Material(
-    color:Colors.white,borderRadius:BorderRadius.circular(16),child:InkWell(onTap:tap,borderRadius:BorderRadius.circular(16),
+    color:Colors.white,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(16),side:const BorderSide(color:Color(0xffeee9f4),width:.65)),clipBehavior:Clip.antiAlias,child:InkWell(onTap:tap,borderRadius:BorderRadius.circular(16),
       child:Padding(padding:const EdgeInsets.symmetric(horizontal:5,vertical:14),child:Column(mainAxisSize:MainAxisSize.min,children:[
         Icon(icon,color:tap==null?subtle:accent,size:23),const SizedBox(height:8),
         Text(label,textAlign:TextAlign.center,style:TextStyle(color:tap==null?subtle:heading,fontSize:15,fontWeight:FontWeight.w400)),
-        if(subtitle!=null)...[const SizedBox(height:8),Text(subtitle,textAlign:TextAlign.center,style:TextStyle(color:subtle,fontSize:12))]
+        if(subtitle!=null)...[const SizedBox(height:8),Text(subtitle,textAlign:TextAlign.center,style:TextStyle(color:subtle,fontSize:12,height:1.4))]
       ]))));
   Widget savedNote(String label)=>Row(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(Icons.check_circle_outline,color:subtle,size:14),const SizedBox(width:7),Flexible(child:Text(label,style:TextStyle(color:subtle,fontSize:12)))]);
   Future<void> showTask([Map<String,dynamic>? selected]) async {
@@ -1043,19 +1043,19 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
               const SizedBox(height:24),
               LayoutBuilder(builder:(c,box)=>GestureDetector(onTap:()=>changeCover(result),child:Container(
                 width:math.min(box.maxWidth*.88,320.0),height:math.min(box.maxWidth*.88,320.0),
-                decoration:BoxDecoration(borderRadius:BorderRadius.circular(16),boxShadow:[BoxShadow(color:heading.withValues(alpha:.12),offset:const Offset(0,7))]),
+                decoration:BoxDecoration(borderRadius:BorderRadius.circular(16),boxShadow:[BoxShadow(color:heading.withValues(alpha:.12),blurRadius:15,offset:const Offset(0,7))]),
                 child:workCover(result)))),
               const SizedBox(height:18),
             ]else...[
               const SizedBox(height:10),
               SizedBox(width:270,height:220,child:active?const _CreationPulse():job['phase']=='failed'?const CustomPaint(painter:_BrokenRecordArt()):Icon(success?Icons.check_circle_rounded:Icons.info_outline,color:accent,size:68)),
               const SizedBox(height:14),
-              Text(active?(musicFlow?'正在创作你的音乐':'正在写歌词'):success?'歌词生成完成':job['phase']=='failed'?'灵感，偶尔也会走神。':'创作已结束',textAlign:TextAlign.center,style:TextStyle(fontSize:23,fontWeight:FontWeight.w500,color:heading)),
+              Text(active?(musicFlow?'正在创作你的音乐':'正在写歌词'):success?'歌词生成完成':job['phase']=='failed'?'灵感，偶尔也会走神。':'创作已结束',textAlign:TextAlign.center,style:TextStyle(fontSize:23,height:1.25,fontWeight:FontWeight.w600,color:heading)),
               const SizedBox(height:12),
             ],
             if(active)...[
               Text(waitingLine((seed is Map?seed['id']??original['id']:original['id']).toString()),textAlign:TextAlign.center,style:TextStyle(color:muted,fontSize:14)),const SizedBox(height:18),
-              Text(clock(DateTime.now().difference(started)),style:TextStyle(fontSize:28,fontWeight:FontWeight.w500,color:accent)),
+              Text(clock(DateTime.now().difference(started)),style:TextStyle(fontSize:29,fontWeight:FontWeight.w600,fontFeatures:const [ui.FontFeature.tabularFigures()],color:accent)),
               const SizedBox(height:3),Text('已用时间',style:TextStyle(color:subtle,fontSize:12)),
               const SizedBox(height:20),
               customCard(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
@@ -1072,14 +1072,14 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
               if(retry)SizedBox(width:double.infinity,child:OutlinedButton(onPressed:()=>lyricJob?resumePending():monitorMusic(job),child:const Text('重新连接'))),
               SizedBox(width:double.infinity,height:52,child:FilledButton.icon(
                 style:FilledButton.styleFrom(backgroundColor:accent,foregroundColor:Colors.white,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),
-                onPressed:()=>Navigator.pop(ctx),icon:const Icon(Icons.headphones_outlined,size:19),label:const Text('后台创作',style:TextStyle(fontSize:16,fontWeight:FontWeight.w400)))),
+                onPressed:()=>Navigator.pop(ctx),icon:const Icon(Icons.headphones_outlined,size:19),label:const Text('后台创作',style:TextStyle(fontSize:16,fontWeight:FontWeight.w500)))),
               const SizedBox(height:9),
               Text('不必在这里等待，回来就能查看创作结果。',textAlign:TextAlign.center,style:TextStyle(color:subtle,fontSize:12)),
               const SizedBox(height:12),
               HoldToCancel(key:ValueKey(job['id']),enabled:!cancelBusy&&job['phase']!='saving'&&job['phase']!='cancelling'&&job['submitted']!=false,label:cancelBusy||job['phase']=='cancelling'?'正在取消…':'长按 3 秒取消创作',onCancel:(){if(lyricJob){if(pending==job)unawaited(cancelPending());}else{unawaited(cancelMusic(job));}}),
               if(retry&&(job['submitted']==true||isLegacyWindowsJob(job)))TextButton(onPressed:()=>lyricJob?discardMissing():discardMusicRecord(job),child:const Text('移除创作记录'))
             ]else if(result!=null)...[
-              Row(mainAxisAlignment:MainAxisAlignment.center,children:[Flexible(child:Text(result['name'].toString(),textAlign:TextAlign.center,style:TextStyle(fontSize:26,fontWeight:FontWeight.w600,color:heading))),IconButton(tooltip:'编辑歌名',onPressed:()=>action('rename',result,context),icon:Icon(Icons.edit_outlined,color:subtle,size:17))]),
+              Row(mainAxisAlignment:MainAxisAlignment.center,children:[Flexible(child:Text(result['name'].toString(),textAlign:TextAlign.center,style:TextStyle(fontSize:26,height:1.25,fontWeight:FontWeight.w600,color:heading))),IconButton(tooltip:'编辑歌名',onPressed:()=>action('rename',result,context),icon:Icon(Icons.edit_outlined,color:subtle,size:17))]),
               Row(mainAxisAlignment:MainAxisAlignment.center,children:[Flexible(child:Text(authorLabel(result),style:TextStyle(fontSize:15,color:muted))),IconButton(tooltip:'修改署名',onPressed:()=>editAuthor(result),icon:Icon(Icons.edit_outlined,color:subtle,size:15))]),
               Text(workVersion(result)+' · '+workDuration(result),textAlign:TextAlign.center,style:TextStyle(color:subtle,fontSize:13)),
               resultWave(result),
@@ -1368,14 +1368,14 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           Center(child:StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,state){
             final spinning=state.data?.playing==true&&state.data?.processingState!=ProcessingState.completed;
             final diameter=math.min(box.maxWidth*.77,300.0);
-            return SizedBox(width:diameter,height:diameter,child:_VinylRecord(key:ValueKey(item['file']),spinning:spinning,cover:workCover(item,compact:true,showTitle:false)));
+            return SizedBox(width:diameter,height:diameter,child:DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,boxShadow:[BoxShadow(color:heading.withValues(alpha:.12),blurRadius:18,offset:const Offset(0,8))]),child:_VinylRecord(key:ValueKey(item['file']),spinning:spinning,cover:workCover(item,compact:true,showTitle:false))));
           })),
           const SizedBox(height:22),
-          Text(item['name'].toString(),textAlign:TextAlign.center,style:TextStyle(fontSize:26,fontWeight:FontWeight.w600,color:heading)),
+          Text(item['name'].toString(),textAlign:TextAlign.center,style:TextStyle(fontSize:26,height:1.25,fontWeight:FontWeight.w600,color:heading)),
           const SizedBox(height:7),Text(workVersion(item),textAlign:TextAlign.center,style:TextStyle(fontSize:14,color:muted)),
           const SizedBox(height:25),
           if(plain.isEmpty)Center(child:Text('纯音乐',style:TextStyle(color:muted)))else...[
-            Text(lines,textAlign:TextAlign.center,style:TextStyle(fontSize:15,height:1.9,color:muted)),
+            Text(lines,textAlign:TextAlign.center,style:TextStyle(fontSize:15,height:1.95,color:muted)),
             Center(child:customInlineAction('查看完整歌词',()=>showFullLyrics(ctx,item))),
           ],
           const SizedBox(height:10),
@@ -1384,7 +1384,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
             final pos=s.data??Duration.zero;
             return Column(children:[
               SliderTheme(data:SliderTheme.of(c).copyWith(activeTrackColor:accent,inactiveTrackColor:tint,thumbColor:accent,trackHeight:4,thumbShape:const RoundSliderThumbShape(enabledThumbRadius:6)),child:Slider(value:pos.inMilliseconds.clamp(0,total.inMilliseconds).toDouble(),max:math.max(1,total.inMilliseconds).toDouble(),onChanged:total>Duration.zero?(v)=>player.seek(Duration(milliseconds:v.toInt())):null)),
-              Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[Text(clock(pos),style:TextStyle(color:subtle,fontSize:12)),Text(clock(total),style:TextStyle(color:subtle,fontSize:12))])]);
+              Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[Text(clock(pos),style:TextStyle(color:subtle,fontSize:12,fontFeatures:const [ui.FontFeature.tabularFigures()])),Text(clock(total),style:TextStyle(color:subtle,fontSize:12))])]);
           }),
           const SizedBox(height:10),
           StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,s)=>Row(mainAxisAlignment:MainAxisAlignment.spaceEvenly,children:[
@@ -1561,15 +1561,17 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       enabled:!taskActive,onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),
       textInputAction:lines>1?TextInputAction.newline:TextInputAction.done,
       onSubmitted:(_)=>FocusManager.instance.primaryFocus?.unfocus(),
-      style:TextStyle(fontSize:14,height:1.45,color:ink),
-      decoration:InputDecoration(hintText:hint,hintStyle:TextStyle(color:subtle,fontSize:14),
+      style:TextStyle(fontSize:15,height:1.55,color:ink),
+      decoration:InputDecoration(hintText:hint,hintStyle:TextStyle(color:subtle,fontSize:14,height:1.45),
         filled:!embedded,fillColor:Colors.white,isDense:true,contentPadding:padding,counterText:'',
         border:OutlineInputBorder(borderRadius:BorderRadius.circular(18),borderSide:BorderSide.none)));
-  Widget customCard(Widget child,{EdgeInsets padding=const EdgeInsets.symmetric(horizontal:12,vertical:6)}) =>
-    Container(decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(18)),padding:padding,child:child);
+  Widget customCard(Widget child,{EdgeInsets padding=const EdgeInsets.symmetric(horizontal:12,vertical:6),bool polish=true}) =>
+    Container(decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(18)),
+      foregroundDecoration:polish?BoxDecoration(borderRadius:BorderRadius.circular(18),border:Border.all(color:const Color(0xffeee9f4),width:.65)):null,
+      padding:padding,child:child);
   Widget customLabel(String label,{Widget? trailing})=>Padding(
     padding:const EdgeInsets.only(bottom:8),child:Row(children:[
-      Expanded(child:Text(label,style:TextStyle(fontSize:16,fontWeight:FontWeight.w500,color:heading))),
+      Expanded(child:Text(label,style:TextStyle(fontSize:16,fontWeight:FontWeight.w600,color:heading))),
       if(trailing!=null)trailing
     ]));
   Widget customChip(String label,bool selected,VoidCallback? tap,{bool mode=false}) =>
@@ -1578,7 +1580,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         borderRadius:BorderRadius.circular(mode?12:24),
         onTap:tap==null?null:(){FocusManager.instance.primaryFocus?.unfocus();tap();},
         child:Padding(padding:EdgeInsets.symmetric(vertical:mode?9:8,horizontal:3),
-          child:Center(child:Text(label,style:TextStyle(fontSize:14,fontWeight:FontWeight.w400,color:selected?Colors.white:muted)))))));
+          child:Center(child:Text(label,style:TextStyle(fontSize:14,fontWeight:selected?FontWeight.w600:FontWeight.w400,color:selected?Colors.white:muted)))))));
   Widget customInlineAction(String label,VoidCallback? tap,{IconData? icon})=>TextButton(
     style:TextButton.styleFrom(foregroundColor:accent,minimumSize:const Size(44,40),
       padding:const EdgeInsets.symmetric(horizontal:2),tapTargetSize:MaterialTapTargetSize.shrinkWrap),
@@ -1601,9 +1603,9 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Widget customOption(IconData icon,String label,String value,VoidCallback? tap)=>InkWell(
     onTap:tap,borderRadius:BorderRadius.circular(10),child:Padding(
       padding:const EdgeInsets.symmetric(vertical:13,horizontal:1),child:Row(children:[
-        Icon(icon,color:muted,size:19),const SizedBox(width:10),
-        Expanded(child:Text(label,style:TextStyle(fontSize:16,fontWeight:FontWeight.w400,color:heading))),
-        Text(value,style:TextStyle(fontSize:15,color:muted)),const SizedBox(width:7),
+        _MuseHomeIcon(icon:icon,color:muted,size:19),const SizedBox(width:10),
+        Expanded(child:Text(label,style:TextStyle(fontSize:16,fontWeight:FontWeight.w500,color:heading))),
+        Text(value,style:TextStyle(fontSize:15,fontWeight:FontWeight.w500,color:muted)),const SizedBox(width:7),
         Icon(Icons.chevron_right,color:subtle,size:18)
       ])));
   Widget customDivider()=>const Divider(height:1,thickness:0.7,color:Color(0xffeee8f3));
@@ -1650,7 +1652,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     padding:const EdgeInsets.fromLTRB(20,4,20,12),children:[
       Row(children:[
         SizedBox(width:48,child:IconButton(tooltip:'返回灵感创作',onPressed:closeCustomCreation,icon:Icon(Icons.arrow_back_ios_new,size:17,color:heading))),
-        Expanded(child:Text('自定义创作',textAlign:TextAlign.center,style:TextStyle(fontSize:20,fontWeight:FontWeight.w500,color:heading))),
+        Expanded(child:Text('自定义创作',textAlign:TextAlign.center,style:TextStyle(fontSize:20,fontWeight:FontWeight.w600,color:heading))),
         SizedBox(width:48,child:TextButton(style:TextButton.styleFrom(padding:EdgeInsets.zero,foregroundColor:muted),onPressed:taskActive?null:newDraft,child:const Text('重置')))
       ]),
       const SizedBox(height:10),
@@ -1738,11 +1740,11 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       const SizedBox(height:10),
       if(!keyboardOpen)SizedBox(width:double.infinity,height:52,child:FilledButton(
         style:FilledButton.styleFrom(backgroundColor:accent,foregroundColor:Colors.white,
-          disabledBackgroundColor:accent.withValues(alpha:.65),disabledForegroundColor:Colors.white,
+          disabledBackgroundColor:const Color(0xffe6deef),disabledForegroundColor:const Color(0xff9585ad),
           shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),
         onPressed:currentJob!=null?()=>showTask():taskActive?notifyCreationBusy:!ready?null:startCustom,
         child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[
-          const _MuseHomeIcon(icon:Icons.auto_awesome_outlined,color:Colors.white,size:20),
+          _MuseHomeIcon(icon:Icons.auto_awesome_outlined,color:ready||taskActive?Colors.white:const Color(0xff9585ad),size:20),
           const SizedBox(width:7),Text(taskActive?'查看创作进度':'开始创作',style:const TextStyle(fontSize:16,fontWeight:FontWeight.w500))
         ])))
     ]);
@@ -1751,7 +1753,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       for(final v in values)SizedBox(width:(box.maxWidth-8*(columns-1))/columns,child:Material(
         color:v==selected?accent:white?Colors.white:tint,borderRadius:BorderRadius.circular(22),
         child:InkWell(borderRadius:BorderRadius.circular(22),onTap:taskActive?null:(){FocusManager.instance.primaryFocus?.unfocus();choose(v);},
-          child:Padding(padding:const EdgeInsets.symmetric(vertical:9,horizontal:3),child:Text(label(v),textAlign:TextAlign.center,maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:14,color:v==selected?Colors.white:muted)))))
+          child:Padding(padding:const EdgeInsets.symmetric(vertical:9,horizontal:3),child:Text(label(v),textAlign:TextAlign.center,maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:14,fontWeight:v==selected?FontWeight.w600:FontWeight.w400,color:v==selected?Colors.white:muted)))))
       )
     ]));
   Widget lyricsPage()=>ListView(keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,padding:const EdgeInsets.fromLTRB(20,12,20,20),children:[
@@ -1759,8 +1761,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     const SizedBox(height:12),
     Container(padding:const EdgeInsets.fromLTRB(16,12,14,12),decoration:BoxDecoration(borderRadius:BorderRadius.circular(18),gradient:const LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[Color(0xffe5d8f5),Color(0xfff1e9fa)])),child:Row(children:[
       Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text('把心事，写成诗。',style:TextStyle(fontSize:20,fontWeight:FontWeight.w500,color:heading)),
-        const SizedBox(height:9),Text('那些说不出口的话，让歌词替你表达。',style:TextStyle(fontSize:11,color:muted))
+        Text('把心事，写成诗。',style:TextStyle(fontSize:20,fontWeight:FontWeight.w600,color:heading)),
+        const SizedBox(height:9),Text('那些说不出口的话，让歌词替你表达。',style:TextStyle(fontSize:12,height:1.45,color:muted))
       ])),
       const SizedBox(width:5),const SizedBox(width:72,height:76,child:CustomPaint(painter:_LyricPaperArt()))
     ])),
@@ -1814,14 +1816,14 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           actions:[PopupMenuButton<String>(icon:Icon(Icons.more_horiz,color:accent),onSelected:(v){if(v=='rename'){unawaited(rename());}else if(v=='copy'){unawaited(copy());}else if(v=='edit'){unawaited(modify());}},itemBuilder:(c)=>const [
             PopupMenuItem(value:'rename',child:Text('修改名称')),PopupMenuItem(value:'edit',child:Text('修改歌词')),PopupMenuItem(value:'copy',child:Text('复制歌词'))])]),
           body:SafeArea(child:ListView(padding:const EdgeInsets.fromLTRB(20,14,20,24),children:[
-            Icon(Icons.draw_outlined,color:const Color(0xffa47adf),size:28),const SizedBox(height:10),
+            Center(child:Container(width:52,height:52,decoration:BoxDecoration(color:tint,borderRadius:BorderRadius.circular(17)),child:const Icon(Icons.edit_note_rounded,color:purple,size:29))),const SizedBox(height:10),
             Row(mainAxisAlignment:MainAxisAlignment.center,children:[
-              Flexible(child:Text(name,textAlign:TextAlign.center,style:TextStyle(fontSize:26,fontWeight:FontWeight.w600,color:heading))),
+              Flexible(child:Text(name,textAlign:TextAlign.center,style:TextStyle(fontSize:26,height:1.25,fontWeight:FontWeight.w600,color:heading))),
               IconButton(tooltip:'修改名称',onPressed:rename,icon:Icon(Icons.edit_outlined,size:16,color:subtle))
             ]),
             Text(lyricStyleLabel(lyricStyle)+' · '+lyricEmotion,textAlign:TextAlign.center,style:TextStyle(color:muted,fontSize:14)),
             const SizedBox(height:20),customLabel('歌词正文',trailing:customInlineAction(showLyricTags?'隐藏歌曲段落':'显示歌曲段落',()=>refresh(()=>showLyricTags=!showLyricTags))),
-            customCard(SizedBox(width:double.infinity,child:Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:12),child:SelectableText(content,textAlign:TextAlign.center,style:TextStyle(fontSize:16,height:2,color:heading))))),
+            customCard(SizedBox(width:double.infinity,child:Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:12),child:SelectableText(content,textAlign:TextAlign.center,style:TextStyle(fontSize:16,height:1.95,letterSpacing:.15,color:heading))))),
             const SizedBox(height:12),Row(children:[
               Expanded(child:museActionCard('修改歌词',Icons.edit_outlined,taskActive?null:modify)),
               const SizedBox(width:8),Expanded(child:museActionCard('重新写一版',Icons.refresh,taskActive?notifyCreationBusy:(){next='again';Navigator.pop(c);})),
@@ -1829,8 +1831,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
             ]),
             const SizedBox(height:12),
             Material(color:accent,borderRadius:BorderRadius.circular(18),child:InkWell(borderRadius:BorderRadius.circular(18),onTap:taskActive?notifyCreationBusy:()async{if(openingMusic)return;openingMusic=true;try{await useLyrics(onAccepted:(){if(c.mounted)Navigator.pop(c);});}finally{openingMusic=false;}},child:Padding(padding:const EdgeInsets.symmetric(vertical:16,horizontal:8),child:Column(children:[
-              const Row(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(Icons.music_note_outlined,color:Colors.white,size:21),SizedBox(width:5),Text('把它变成一首歌',style:TextStyle(color:Colors.white,fontSize:17))]),
-              const SizedBox(height:6),Text('为这段文字配上旋律',textAlign:TextAlign.center,style:TextStyle(color:Colors.white.withValues(alpha:.8),fontSize:12))
+              const Row(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(Icons.music_note_outlined,color:Colors.white,size:21),SizedBox(width:5),Text('把它变成一首歌',style:TextStyle(color:Colors.white,fontSize:17,fontWeight:FontWeight.w500))]),
+              const SizedBox(height:6),Text('为这段文字配上旋律',textAlign:TextAlign.center,style:TextStyle(color:Colors.white.withValues(alpha:.8),fontSize:12,height:1.4))
             ])))),
             const SizedBox(height:14),if(prefs!=null&&lyricRecordId.isNotEmpty)savedNote('歌词已自动保存')
           ])));
@@ -1920,9 +1922,9 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         workMenu(chosen,inDetail:true,onAction:(a)=>unawaited(detailAction(c,()=>refresh((){}),a,chosen)))
       ]),
       body:SafeArea(child:ListView(padding:const EdgeInsets.fromLTRB(20,14,20,24),children:[
-        Center(child:LayoutBuilder(builder:(c,box)=>GestureDetector(onTap:()async{await changeCover(chosen);if(c.mounted)refresh((){});},child:SizedBox(width:math.min(box.maxWidth*.80,290.0),height:math.min(box.maxWidth*.80,290.0),child:workCover(chosen))))),
+        Center(child:LayoutBuilder(builder:(c,box)=>GestureDetector(onTap:()async{await changeCover(chosen);if(c.mounted)refresh((){});},child:Container(width:math.min(box.maxWidth*.80,290.0),height:math.min(box.maxWidth*.80,290.0),decoration:BoxDecoration(borderRadius:BorderRadius.circular(16),boxShadow:[BoxShadow(color:heading.withValues(alpha:.10),blurRadius:16,offset:const Offset(0,6))]),child:workCover(chosen))))),
         const SizedBox(height:20),
-        Text(chosen['name'].toString(),textAlign:TextAlign.center,style:TextStyle(fontSize:26,fontWeight:FontWeight.w600,color:heading)),
+        Text(chosen['name'].toString(),textAlign:TextAlign.center,style:TextStyle(fontSize:26,height:1.25,fontWeight:FontWeight.w600,color:heading)),
         const SizedBox(height:7),Text('我的音乐作品 · ${versions.length} 种演绎',textAlign:TextAlign.center,style:TextStyle(color:muted,fontSize:14)),
         const SizedBox(height:20),
         customCard(Column(children:[
@@ -1943,10 +1945,10 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         for(final pair in [[('换个声音','voice',Icons.mic_none),('换种风格','style',Icons.music_note_outlined)],[('修改歌词','edit_lyrics',Icons.edit_note_rounded),('再生成一版','again',Icons.refresh)]])...[
           Row(children:[for(var i=0;i<pair.length;i++)...[
             if(i>0)const SizedBox(width:8),
-            Expanded(child:SizedBox(height:47,child:TextButton.icon(style:TextButton.styleFrom(backgroundColor:Colors.white,foregroundColor:heading,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(15))),onPressed:taskActive?notifyCreationBusy:chosen['draft'] is! Map?null:()async{if(operating)return;operating=true;try{await versionAction(chosen,pair[i].$2=='edit_lyrics'?'lyrics':pair[i].$2,onAccepted:(){if(c.mounted)Navigator.pop(c);});}finally{operating=false;}},icon:Icon(pair[i].$3,color:accent,size:18),label:Text(pair[i].$1,style:const TextStyle(fontSize:14)))))
+            Expanded(child:SizedBox(height:47,child:TextButton.icon(style:TextButton.styleFrom(backgroundColor:Colors.white,foregroundColor:heading,side:const BorderSide(color:Color(0xffeee9f4),width:.65),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(15))),onPressed:taskActive?notifyCreationBusy:chosen['draft'] is! Map?null:()async{if(operating)return;operating=true;try{await versionAction(chosen,pair[i].$2=='edit_lyrics'?'lyrics':pair[i].$2,onAccepted:(){if(c.mounted)Navigator.pop(c);});}finally{operating=false;}},icon:Icon(pair[i].$3,color:accent,size:18),label:Text(pair[i].$1,style:const TextStyle(fontSize:14)))))
           ]]),const SizedBox(height:8)
         ],
-        Row(children:[Expanded(child:musePrimary('分享作品',Icons.share_outlined,()=>unawaited(detailAction(c,()=>refresh((){}),'share_video',chosen)))),const SizedBox(width:8),Expanded(child:SizedBox(height:54,child:TextButton.icon(style:TextButton.styleFrom(backgroundColor:Colors.white,foregroundColor:accent,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),onPressed:()=>unawaited(detailAction(c,()=>refresh((){}),'export',chosen)),icon:const Icon(Icons.download_outlined,size:19),label:const Text('导出歌曲',style:TextStyle(fontSize:16)))))]),
+        Row(children:[Expanded(child:musePrimary('分享作品',Icons.share_outlined,()=>unawaited(detailAction(c,()=>refresh((){}),'share_video',chosen)))),const SizedBox(width:8),Expanded(child:SizedBox(height:54,child:TextButton.icon(style:TextButton.styleFrom(backgroundColor:Colors.white,foregroundColor:accent,side:const BorderSide(color:Color(0xffe4d9f0)),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),onPressed:()=>unawaited(detailAction(c,()=>refresh((){}),'export',chosen)),icon:const Icon(Icons.download_outlined,size:19),label:const Text('导出歌曲',style:TextStyle(fontSize:16)))))]),
       ]))
     ))));
     if(!mounted||selected==null)return;
@@ -1956,7 +1958,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Widget workRow(Map<String,dynamic> w,{int versions=1})=>Row(children:[
     InkWell(onTap:()=>workDetails(w),child:SizedBox(width:72,height:72,child:workCover(w,compact:true))),
     const SizedBox(width:10),Expanded(child:InkWell(onTap:()=>workDetails(w),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      Text(w['name'].toString(),maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:16,fontWeight:FontWeight.w500,color:heading)),
+      Text(w['name'].toString(),maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:16,height:1.3,fontWeight:FontWeight.w600,color:heading)),
       const SizedBox(height:6),Text(workStyleLabel(w)+' · '+workDuration(w),maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:13,color:muted)),
       if(versions>1)...[const SizedBox(height:6),Row(children:[Icon(Icons.layers_outlined,color:accent,size:15),const SizedBox(width:5),Text('$versions 个版本',style:TextStyle(color:accent,fontSize:12))])]
     ]))),
@@ -1965,7 +1967,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Widget worksPage(){
     final groups=groupedWorks(works,search.text);
     return ListView(keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,padding:const EdgeInsets.all(20),children:[
-      Row(children:[Expanded(child:Text('我的作品',style:TextStyle(fontSize:27,fontWeight:FontWeight.w600,color:heading))),Text(groups.length==groupedWorks(works,'').length?'${groups.length} 首音乐':'${groupedWorks(works,'').length} 首音乐',style:TextStyle(color:muted,fontSize:14))]),
+      Row(children:[Expanded(child:Text('我的作品',style:TextStyle(fontSize:27,fontWeight:FontWeight.w700,color:heading))),Text(groups.length==groupedWorks(works,'').length?'${groups.length} 首音乐':'${groupedWorks(works,'').length} 首音乐',style:TextStyle(color:muted,fontSize:14))]),
       const SizedBox(height:12),Text('每一首歌，都记录着你的灵感。',style:TextStyle(color:subtle,fontSize:14)),const SizedBox(height:14),
       TextField(controller:search,textInputAction:TextInputAction.search,onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),decoration:InputDecoration(isDense:true,contentPadding:const EdgeInsets.symmetric(vertical:12,horizontal:10),prefixIcon:Icon(Icons.search,color:subtle,size:20),hintText:'寻找你的作品',hintStyle:TextStyle(color:subtle,fontSize:14),suffixIcon:search.text.isEmpty?null:IconButton(onPressed:search.clear,icon:const Icon(Icons.close)))),
       const SizedBox(height:12),
@@ -1981,14 +1983,14 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       Expanded(child:InkWell(onTap:()=>showPlayer(w),child:Row(children:[
         musicBadge(size:40),const SizedBox(width:9),
         Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          Text(w['name'].toString(),maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(color:heading,fontSize:15)),
+          Text(w['name'].toString(),maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(color:heading,fontSize:15,fontWeight:FontWeight.w500)),
           const SizedBox(height:4),StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,s)=>Text(s.data?.playing==true&&s.data?.processingState!=ProcessingState.completed?'正在播放':'已暂停',style:TextStyle(color:muted,fontSize:12)))
         ]))
       ]))),versionPlay(w),IconButton(tooltip:'下一首',onPressed:player.hasNext?()=>skip(true):null,icon:Icon(Icons.skip_next_outlined,color:accent,size:22))
     ]),padding:const EdgeInsets.symmetric(horizontal:12,vertical:9)));
   }
   Widget settingsPage()=>ListView(keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,padding:const EdgeInsets.all(20),children:[
-    Text('设置',style:TextStyle(fontSize:27,fontWeight:FontWeight.bold,color:ink)),
+    Text('设置',style:TextStyle(fontSize:27,fontWeight:FontWeight.w600,color:heading)),
     const SizedBox(height:22),
     Text('创作服务连接',style:TextStyle(fontSize:13,fontWeight:FontWeight.w600,color:muted)),
     const SizedBox(height:8),
@@ -2007,15 +2009,15 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         ])),
         IconButton(tooltip:'刷新连接状态',onPressed:probing||checking?null:()=>refreshConnection(),icon:Icon(Icons.refresh,color:accent))
       ]),
-      const Divider(height:24),
+      const SizedBox(height:12),customDivider(),const SizedBox(height:12),
       TextField(controller:address,onChanged:connectionEdited,onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,
         enabled:!taskActive&&!checking,keyboardType:TextInputType.url,autocorrect:false,
         decoration:const InputDecoration(labelText:'内网地址',hintText:'http://192.168.1.108:8001',prefixIcon:Icon(Icons.wifi))),
-      const Divider(height:18),
+      const SizedBox(height:9),customDivider(),const SizedBox(height:9),
       TextField(controller:remoteAddress,onChanged:connectionEdited,onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,
         enabled:!taskActive&&!checking,keyboardType:TextInputType.url,autocorrect:false,
         decoration:const InputDecoration(labelText:'外网地址',hintText:'https://39.174.168.96:8443',prefixIcon:Icon(Icons.public))),
-      const Divider(height:18),
+      const SizedBox(height:9),customDivider(),const SizedBox(height:9),
       TextField(controller:token,onChanged:connectionEdited,onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,
         enabled:!taskActive&&!checking,obscureText:true,autocorrect:false,enableSuggestions:false,
         decoration:const InputDecoration(labelText:'连接密钥',prefixIcon:Icon(Icons.key_outlined))),
