@@ -134,6 +134,41 @@ void main(){
     expect(tester.takeException(),isNull);
     await finishStudio(tester);
   });
+  testWidgets('work detail stays open after cancelling a menu edit and closing a submenu',(tester)async{
+    final (_,studio)=await mountStudio(tester);
+    final song=studio.works.first as Map<String,dynamic>;
+    unawaited(studio.workDetails(song) as Future<void>);
+    await tester.pumpAndSettle();
+    expect(find.text('作品详情'),findsOneWidget);
+    await tester.tap(find.byTooltip('作品操作').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('重命名'));
+    await tester.pumpAndSettle();
+    expect(find.text('重命名'),findsOneWidget);
+    await tester.tap(find.text('取消').last);
+    await tester.pumpAndSettle();
+    expect(find.text('作品详情'),findsOneWidget);
+    expect(song['name'],'夏夜的海风');
+    await tester.tap(find.byTooltip('作品操作').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消').last);
+    await tester.pumpAndSettle();
+    expect(find.text('作品详情'),findsOneWidget);
+    await closeRoute(tester);
+    expect(tester.takeException(),isNull);
+    await finishStudio(tester);
+  });
+  testWidgets('settings and custom creation back preserve draft',(tester)async{
+    final (_,studio)=await mountStudio(tester);
+    studio.setState((){studio.tab=0;studio.customCreation=true;studio.prompt.text='保留我的创作';});
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('返回灵感创作'));
+    await tester.pumpAndSettle();
+    expect(studio.customCreation,false);
+    expect(studio.prompt.text,'保留我的创作');
+    expect(tester.takeException(),isNull);
+    await finishStudio(tester);
+  });
   testWidgets('production homepage, template and free form, works, detail, lyrics render without overflow',(tester)async{
     final (root,studio)=await mountStudio(tester);
     expect(find.text('寻找一点灵感'),findsOneWidget);
