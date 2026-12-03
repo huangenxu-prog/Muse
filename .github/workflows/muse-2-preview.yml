@@ -54,7 +54,16 @@ jobs:
           flutter pub get
           flutter analyze --no-fatal-infos --no-fatal-warnings
           flutter test
+          swiftc -frontend -parse ios/Runner/AppDelegate.swift
+      - name: Upload actual widget-test renders
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MUSE-widget-renders
+          path: ${{ runner.temp }}/muse/test-output/*.png
+          if-no-files-found: warn
       - name: Build unsigned iOS IPA
+        if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[validate only]') }}
         working-directory: ${{ runner.temp }}/muse
         run: |
           flutter build ios --release --no-codesign
@@ -62,6 +71,7 @@ jobs:
           cp -R build/ios/iphoneos/Runner.app Payload/
           zip -qry "$GITHUB_WORKSPACE/dist/MUSE-unsigned.ipa" Payload
       - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[validate only]') }}
         with:
           name: MUSE-ios
           path: dist/MUSE-unsigned.ipa
