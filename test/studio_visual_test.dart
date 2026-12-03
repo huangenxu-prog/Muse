@@ -58,6 +58,15 @@ Future<void> closeRoute(WidgetTester tester) async {
   await tester.pump();
   await tester.pump(const Duration(milliseconds:450));
 }
+Future<void> reveal(WidgetTester tester,Finder target) async {
+  if(target.evaluate().isEmpty){
+    final list=find.byType(ListView).hitTestable().last;
+    final scroll=find.descendant(of:list,matching:find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(target,200,scrollable:scroll,maxScrolls:12);
+  }
+  await tester.ensureVisible(target);
+  await tester.pump();
+}
 Future<void> finishStudio(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds:250));
   await tester.pumpWidget(const SizedBox.shrink());
@@ -83,12 +92,12 @@ void main(){
     expect(find.text('自定义创作'),findsOneWidget);
     expect(find.text('模板创作'),findsOneWidget);
     await capture(tester,root,'02-template-top');
-    await tester.ensureVisible(find.text('开始创作').last);
+    await reveal(tester,find.text('开始创作').last);
     await tester.pump(const Duration(milliseconds:250));
     await capture(tester,root,'02-template-bottom');
     studio.setState((){studio.templateMode=false;});
     await tester.pump(const Duration(milliseconds:250));
-    await tester.ensureVisible(find.text('自由创作'));
+    await reveal(tester,find.text('自由创作'));
     await tester.pump();
     await capture(tester,root,'02-free');
     studio.setState((){studio.customCreation=false;studio.tab=1;});
@@ -100,7 +109,7 @@ void main(){
     await tester.pumpAndSettle();
     expect(find.text('作品详情'),findsOneWidget);
     await capture(tester,root,'05-detail');
-    await tester.ensureVisible(find.text('换一种感觉，重新演绎'));
+    await reveal(tester,find.text('换一种感觉，重新演绎'));
     await tester.pump();
     await capture(tester,root,'05-detail-actions');
     await closeRoute(tester);
@@ -120,7 +129,7 @@ void main(){
     });
     await tester.pump(const Duration(milliseconds:250));
     await capture(tester,root,'06-lyrics-top');
-    await tester.ensureVisible(find.text('开始写歌词'));
+    await reveal(tester,find.text('开始写歌词'));
     await tester.pump();
     await capture(tester,root,'06-lyrics-bottom');
     studio.setState((){
@@ -131,7 +140,7 @@ void main(){
     await tester.pumpAndSettle();
     expect(find.text('歌词作品'),findsOneWidget);
     await capture(tester,root,'06-result');
-    await tester.ensureVisible(find.text('把它变成一首歌'));
+    await reveal(tester,find.text('把它变成一首歌'));
     await tester.pump();
     await capture(tester,root,'06-result-actions');
     await closeRoute(tester);
@@ -150,7 +159,7 @@ void main(){
     expect(find.text('正在创作你的音乐'),findsOneWidget);
     expect(find.text('歌词创作'),findsOneWidget);
     await capture(tester,root,'03-generating');
-    await tester.ensureVisible(find.text('后台创作'));
+    await reveal(tester,find.text('后台创作'));
     await tester.pump();
     await capture(tester,root,'03-generating-actions');
     await closeRoute(tester);
@@ -161,7 +170,7 @@ void main(){
     await tester.pump(const Duration(milliseconds:450));
     expect(find.text('属于你的音乐，诞生了。'),findsOneWidget);
     await capture(tester,root,'04-completed');
-    await tester.ensureVisible(find.text('分享作品').last);
+    await reveal(tester,find.text('分享作品').last);
     await tester.pump();
     await capture(tester,root,'04-completed-actions');
     await closeRoute(tester);
@@ -170,7 +179,7 @@ void main(){
     await tester.pump(const Duration(milliseconds:450));
     expect(find.text('灵感，偶尔也会走神。'),findsOneWidget);
     await capture(tester,root,'08-failed');
-    await tester.ensureVisible(find.text('调整创作内容'));
+    await reveal(tester,find.text('调整创作内容'));
     await tester.pump();
     await capture(tester,root,'08-failed-actions');
     await closeRoute(tester);
