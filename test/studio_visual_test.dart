@@ -92,11 +92,14 @@ void main(){
     expect(find.text('自定义创作'),findsOneWidget);
     expect(find.text('模板创作'),findsOneWidget);
     await capture(tester,root,'02-template-top');
-    await reveal(tester,find.text('开始创作').last);
+    await reveal(tester,find.text('开始创作'));
     await tester.pump(const Duration(milliseconds:250));
     await capture(tester,root,'02-template-bottom');
     studio.setState((){studio.templateMode=false;});
     await tester.pump(const Duration(milliseconds:250));
+    final formScroll=find.descendant(of:find.byType(ListView),matching:find.byType(Scrollable)).first;
+    tester.state<ScrollableState>(formScroll).position.jumpTo(0);
+    await tester.pump();
     await reveal(tester,find.text('自由创作'));
     await tester.pump();
     await capture(tester,root,'02-free');
