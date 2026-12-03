@@ -765,6 +765,26 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         ])))));
     });
   }
+  final _audioSamples=<String,Future<List<double>>>{};
+  Future<List<double>> realSamples(Map<String,dynamic> w)=>_audioSamples.putIfAbsent(w['file'].toString(),()async{
+    try{final info=await MuseMedia.info(await localFile(w));return (info['samples'] as List).map((v)=>(v as num).toDouble()).toList();}
+    catch(_){return <double>[];}
+  });
+  Widget resultWave(Map<String,dynamic> w)=>FutureBuilder<List<double>>(future:realSamples(w),builder:(c,s){
+    if(s.data==null||s.data!.isEmpty)return const SizedBox.shrink();
+    return Padding(padding:const EdgeInsets.symmetric(vertical:12),child:SizedBox(height:35,width:double.infinity,child:CustomPaint(painter:_ResultWaveArt(s.data!))));
+  });
+  Widget musePrimary(String label,IconData icon,VoidCallback? tap)=>SizedBox(width:double.infinity,height:54,child:FilledButton.icon(
+    style:FilledButton.styleFrom(backgroundColor:accent,foregroundColor:Colors.white,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),
+    onPressed:tap,icon:Icon(icon,size:19),label:Text(label,style:const TextStyle(fontSize:16,fontWeight:FontWeight.w400))));
+  Widget museActionCard(String label,IconData icon,VoidCallback? tap,{String? subtitle})=>Material(
+    color:Colors.white,borderRadius:BorderRadius.circular(16),child:InkWell(onTap:tap,borderRadius:BorderRadius.circular(16),
+      child:Padding(padding:const EdgeInsets.symmetric(horizontal:5,vertical:14),child:Column(mainAxisSize:MainAxisSize.min,children:[
+        Icon(icon,color:tap==null?subtle:accent,size:23),const SizedBox(height:8),
+        Text(label,textAlign:TextAlign.center,style:TextStyle(color:tap==null?subtle:heading,fontSize:15,fontWeight:FontWeight.w400)),
+        if(subtitle!=null)...[const SizedBox(height:8),Text(subtitle,textAlign:TextAlign.center,style:TextStyle(color:subtle,fontSize:12))]
+      ]))));
+  Widget savedNote(String label)=>Row(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(Icons.check_circle_outline,color:subtle,size:14),const SizedBox(width:7),Flexible(child:Text(label,style:TextStyle(color:subtle,fontSize:12)))]);
   Future<void> showTask([Map<String,dynamic>? selected]) async {
     final original=selected??currentJob;
     if(taskViewOpen||!mounted||original==null||!appForeground)return;
@@ -791,16 +811,27 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           final message=lyricJob?(job['message']??status).toString():(job['message']??'正在提交任务…').toString();
           return SingleChildScrollView(child:Padding(padding:const EdgeInsets.fromLTRB(20,4,20,20),child:AnimatedSwitcher(duration:const Duration(milliseconds:320),child:Column(
             key:ValueKey(active?'active':success?'success':'end'),mainAxisSize:MainAxisSize.min,children:[
-            if(active)Row(children:[
+            Row(children:[
               SizedBox(width:44,child:IconButton(tooltip:'收起',onPressed:()=>Navigator.pop(ctx),icon:Icon(Icons.keyboard_arrow_down,color:muted,size:23))),
-              Expanded(child:Text(musicFlow?'音乐创作':'歌词创作',textAlign:TextAlign.center,style:TextStyle(color:heading,fontSize:18,fontWeight:FontWeight.w500))),
-              SizedBox(width:44,child:IconButton(tooltip:'最小化',onPressed:()=>Navigator.pop(ctx),icon:Icon(Icons.remove,color:muted,size:20)))
-            ])else Padding(padding:const EdgeInsets.only(top:8,bottom:14),child:Container(width:32,height:4,decoration:BoxDecoration(color:subtle.withValues(alpha:.55),borderRadius:BorderRadius.circular(4)))),
-            if(active)const SizedBox(height:10),
-            if(result!=null)GestureDetector(onTap:()=>changeCover(result),child:SizedBox(width:260,height:260,child:workCover(result))) else SizedBox(width:270,height:active?220:220,child:active?const _CreationPulse():job['phase']=='failed'?const CustomPaint(painter:_BrokenRecordArt()):Icon(success?Icons.check_circle_rounded:Icons.info_outline,color:accent,size:68)),
-            const SizedBox(height:14),
-            Text(active?(musicFlow?'正在创作你的音乐':'正在写歌词'):success?(lyricJob?'歌词生成完成':'属于你的音乐，诞生了。'):job['phase']=='failed'?'灵感，偶尔也会走神。':'创作已结束',textAlign:TextAlign.center,style:TextStyle(fontSize:active?23:25,fontWeight:active?FontWeight.w500:FontWeight.w700,color:heading)),
-            const SizedBox(height:12),
+              Expanded(child:Text(result!=null?'创作完成':musicFlow?'音乐创作':'歌词创作',textAlign:TextAlign.center,style:TextStyle(color:muted,fontSize:17,fontWeight:FontWeight.w400))),
+              SizedBox(width:44,child:IconButton(tooltip:active?'最小化':'关闭',onPressed:()=>Navigator.pop(ctx),icon:Icon(active?Icons.remove:result!=null?Icons.check:Icons.close,color:accent,size:20)))
+            ]),
+            if(result!=null)...[
+              const SizedBox(height:16),
+              Text('属于你的音乐，诞生了。',textAlign:TextAlign.center,style:TextStyle(color:muted,fontSize:16)),
+              const SizedBox(height:24),
+              LayoutBuilder(builder:(c,box)=>GestureDetector(onTap:()=>changeCover(result),child:Container(
+                width:math.min(box.maxWidth*.88,320.0),height:math.min(box.maxWidth*.88,320.0),
+                decoration:BoxDecoration(borderRadius:BorderRadius.circular(16),boxShadow:[BoxShadow(color:heading.withValues(alpha:.12),offset:const Offset(0,7))]),
+                child:workCover(result)))),
+              const SizedBox(height:18),
+            ]else...[
+              const SizedBox(height:10),
+              SizedBox(width:270,height:220,child:active?const _CreationPulse():job['phase']=='failed'?const CustomPaint(painter:_BrokenRecordArt()):Icon(success?Icons.check_circle_rounded:Icons.info_outline,color:accent,size:68)),
+              const SizedBox(height:14),
+              Text(active?(musicFlow?'正在创作你的音乐':'正在写歌词'):success?'歌词生成完成':job['phase']=='failed'?'灵感，偶尔也会走神。':'创作已结束',textAlign:TextAlign.center,style:TextStyle(fontSize:23,fontWeight:FontWeight.w500,color:heading)),
+              const SizedBox(height:12),
+            ],
             if(active)...[
               Text(waitingLine(original['id'].toString()),textAlign:TextAlign.center,style:TextStyle(color:muted,fontSize:14)),const SizedBox(height:18),
               Text(clock(DateTime.now().difference(started)),style:TextStyle(fontSize:28,fontWeight:FontWeight.w500,color:accent)),
@@ -827,16 +858,40 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
               HoldToCancel(key:ValueKey(job['id']),enabled:!cancelBusy&&job['phase']!='saving'&&job['phase']!='cancelling'&&job['submitted']!=false,label:cancelBusy||job['phase']=='cancelling'?'正在取消…':'长按 5 秒取消创作',onCancel:(){if(lyricJob){if(pending==job)unawaited(cancelPending());}else{unawaited(cancelMusic(job));}}),
               if(retry&&(job['submitted']==true||isLegacyWindowsJob(job)))TextButton(onPressed:()=>lyricJob?discardMissing():discardMusicRecord(job),child:const Text('清除失效记录'))
             ]else if(result!=null)...[
-              Row(mainAxisAlignment:MainAxisAlignment.center,children:[Flexible(child:Text(result['name'].toString(),textAlign:TextAlign.center,style:TextStyle(fontSize:24,fontWeight:FontWeight.w600,color:heading))),IconButton(tooltip:'编辑歌名',onPressed:()async{await action('rename',result,context);},icon:Icon(Icons.edit_outlined,color:subtle,size:18))]),
-              const SizedBox(height:5),Row(mainAxisAlignment:MainAxisAlignment.center,children:[Text(authorLabel(result),style:TextStyle(color:muted)),IconButton(tooltip:'修改署名',onPressed:()=>editAuthor(result),icon:Icon(Icons.edit_outlined,color:subtle,size:16))]),Text(workVersion(result)+' · '+workDuration(result),style:TextStyle(color:subtle,fontSize:12)),
-              const SizedBox(height:20),
-              SizedBox(width:double.infinity,child:FilledButton.icon(onPressed:(){audition=result;Navigator.pop(ctx);},icon:const Icon(Icons.play_arrow_rounded),label:const Text('立即试听'))),
-              Row(children:[Expanded(child:OutlinedButton.icon(onPressed:(){exportWork=result;shareVideo=true;Navigator.pop(ctx);},icon:const Icon(Icons.share_outlined),label:const Text('分享作品'))),const SizedBox(width:8),Expanded(child:OutlinedButton.icon(onPressed:(){exportWork=result;Navigator.pop(ctx);},icon:const Icon(Icons.download_outlined),label:const Text('导出歌曲')))]),
-              Row(mainAxisAlignment:MainAxisAlignment.center,children:[TextButton(onPressed:(){exportWork=result;editResult=true;Navigator.pop(ctx);},child:const Text('调整后再创作')),TextButton(onPressed:(){continueMusic=true;Navigator.pop(ctx);},child:const Text('创作下一首'))]),Text('作品已自动保存',style:TextStyle(color:subtle,fontSize:12))
+              Row(mainAxisAlignment:MainAxisAlignment.center,children:[Flexible(child:Text(result['name'].toString(),textAlign:TextAlign.center,style:TextStyle(fontSize:26,fontWeight:FontWeight.w600,color:heading))),IconButton(tooltip:'编辑歌名',onPressed:()=>action('rename',result,context),icon:Icon(Icons.edit_outlined,color:subtle,size:17))]),
+              Row(mainAxisAlignment:MainAxisAlignment.center,children:[Flexible(child:Text(authorLabel(result),style:TextStyle(fontSize:15,color:muted))),IconButton(tooltip:'修改署名',onPressed:()=>editAuthor(result),icon:Icon(Icons.edit_outlined,color:subtle,size:15))]),
+              Text(workVersion(result)+' · '+workDuration(result),textAlign:TextAlign.center,style:TextStyle(color:subtle,fontSize:13)),
+              resultWave(result),
+              musePrimary('立即试听',Icons.play_circle_outline,(){audition=result;Navigator.pop(ctx);}),
+              const SizedBox(height:12),
+              Row(children:[
+                Expanded(child:museActionCard('分享作品',Icons.share_outlined,(){exportWork=result;shareVideo=true;Navigator.pop(ctx);},subtitle:'让朋友听见你的才华')),
+                const SizedBox(width:12),
+                Expanded(child:museActionCard('导出歌曲',Icons.download_outlined,(){exportWork=result;Navigator.pop(ctx);},subtitle:'收藏或发布你的音乐'))
+              ]),
+              const SizedBox(height:12),
+              Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+                Flexible(child:customInlineAction('调整后再创作',(){exportWork=result;editResult=true;Navigator.pop(ctx);})),
+                Text('  |  ',style:TextStyle(color:subtle)),Flexible(child:customInlineAction('创作下一首',(){continueMusic=true;Navigator.pop(ctx);}))
+              ]),
+              const SizedBox(height:8),savedNote('作品已自动保存'),
             ]else if(job['phase']=='failed')...[
-              Text('这一次，旋律没能如约而至。',style:TextStyle(color:muted)),const SizedBox(height:6),Text('但你的灵感还在，不妨再试一次。',style:TextStyle(color:subtle)),const SizedBox(height:20),
-              panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text((job['name']??job['description']).toString(),style:TextStyle(color:heading,fontWeight:FontWeight.w600)),ExpansionTile(tilePadding:EdgeInsets.zero,title:Text(lyricJob?'歌词创作失败':'音乐生成失败'),subtitle:const Text('查看原因'),children:[SelectableText(message)])])),const SizedBox(height:16),
-              primaryAction('再试一次',(){failedJob=job;retryFailure=true;Navigator.pop(ctx);}),const SizedBox(height:10),SizedBox(width:double.infinity,child:OutlinedButton(onPressed:(){failedJob=job;editFailure=true;Navigator.pop(ctx);},child:const Text('调整创作内容'))),TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('返回首页')),Text('你的创作参数已保留',style:TextStyle(color:subtle,fontSize:12))
+              Text('这一次，旋律没能如约而至。',textAlign:TextAlign.center,style:TextStyle(color:muted,fontSize:15)),
+              const SizedBox(height:12),Text('但你的灵感还在，不妨再试一次。',textAlign:TextAlign.center,style:TextStyle(color:subtle,fontSize:15)),const SizedBox(height:24),
+              customCard(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                Row(children:[_MuseHomeIcon(icon:Icons.music_note_outlined,color:accent,size:20),const SizedBox(width:8),Expanded(child:Text(creationTitle(job),style:TextStyle(color:heading,fontSize:17,fontWeight:FontWeight.w500)))]),
+                if(creationSummary(job).isNotEmpty)...[const SizedBox(height:10),Text(creationSummary(job),style:TextStyle(color:muted,fontSize:14))],
+                const SizedBox(height:15),customDivider(),
+                InkWell(onTap:()=>showDialog<void>(context:ctx,builder:(c)=>AlertDialog(title:const Text('创作失败原因'),content:SingleChildScrollView(child:SelectableText(message)),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('关闭'))])),
+                  child:Padding(padding:const EdgeInsets.symmetric(vertical:13),child:Row(children:[
+                    Icon(Icons.info_outline,color:muted,size:17),const SizedBox(width:8),Expanded(child:Text(lyricJob?'歌词创作失败':'音乐生成失败',style:TextStyle(color:muted,fontSize:14))),
+                    Text('查看原因',style:TextStyle(color:subtle,fontSize:12)),Icon(Icons.chevron_right,color:subtle,size:18)
+                  ])))
+              ]),padding:const EdgeInsets.all(15)),const SizedBox(height:16),
+              musePrimary('再试一次',Icons.refresh,(){failedJob=job;retryFailure=true;Navigator.pop(ctx);}),const SizedBox(height:12),
+              SizedBox(width:double.infinity,height:54,child:TextButton(style:TextButton.styleFrom(backgroundColor:Colors.white,foregroundColor:accent,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),onPressed:(){failedJob=job;editFailure=true;Navigator.pop(ctx);},child:const Text('调整创作内容',style:TextStyle(fontSize:16)))),
+              TextButton(onPressed:(){continueMusic=true;Navigator.pop(ctx);},child:const Text('返回首页')),
+              savedNote('你的创作参数已保留')
             ]else...[
               if(!success)Text(message,textAlign:TextAlign.center,maxLines:5,overflow:TextOverflow.ellipsis,style:TextStyle(color:muted)),
               const SizedBox(height:16),
@@ -1725,19 +1780,40 @@ class _WorkCoverArt extends CustomPainter{
   @override bool shouldRepaint(covariant _WorkCoverArt oldDelegate)=>false;
 }
 
+class _ResultWaveArt extends CustomPainter{
+  final List<double> samples;
+  const _ResultWaveArt(this.samples);
+  @override void paint(Canvas canvas,Size size){
+    if(samples.isEmpty||size.width<=0)return;
+    final n=math.max(1,(size.width/4).floor()),p=Paint()..color=const Color(0xffc6a9e8)..strokeCap=StrokeCap.round..strokeWidth=2.4;
+    for(var i=0;i<n;i++){
+      final a=samples[(i*samples.length/n).floor()].clamp(0,1).toDouble();
+      final h=math.max(1.0,a*size.height*.85),x=(i+.5)*size.width/n;
+      canvas.drawLine(Offset(x,(size.height-h)/2),Offset(x,(size.height+h)/2),p);
+    }
+  }
+  @override bool shouldRepaint(covariant _ResultWaveArt old)=>old.samples!=samples;
+}
 class _BrokenRecordArt extends CustomPainter{
   const _BrokenRecordArt();
   @override void paint(Canvas canvas,Size size){
     final center=Offset(size.width/2,size.height/2),r=size.shortestSide*.34;
     canvas.drawCircle(center,r*1.5,Paint()..shader=const RadialGradient(colors:[Color(0xffe3d5f7),Colors.transparent]).createShader(Rect.fromCircle(center:center,radius:r*1.5)));
-    canvas.save();canvas.translate(center.dx,center.dy);canvas.rotate(-.18);
+    canvas.drawOval(Rect.fromCenter(center:center+Offset(0,r*1.19),width:r*1.5,height:r*.15),Paint()..color=const Color(0xffe2daed));
+    canvas.save();canvas.translate(center.dx,center.dy);
     final rect=Rect.fromCircle(center:Offset.zero,radius:r);
     canvas.drawCircle(Offset.zero,r,Paint()..shader=const LinearGradient(colors:[Color(0xffad96cf),Color(0xff625078)]).createShader(rect));
-    for(var i=4;i<10;i++){canvas.drawCircle(Offset.zero,r*i/10,Paint()..style=PaintingStyle.stroke..color=Colors.white.withValues(alpha:.23));}
+    for(var i=4;i<13;i++){canvas.drawCircle(Offset.zero,r*i/13,Paint()..style=PaintingStyle.stroke..color=Colors.white.withValues(alpha:.23));}
     canvas.drawCircle(Offset.zero,r*.32,Paint()..color=const Color(0xffd6c3ef));
     canvas.drawCircle(Offset.zero,r*.055,Paint()..color=const Color(0xff8063a8));
     canvas.drawPath(Path()..moveTo(0,-r)..lineTo(-r*.13,-r*.60)..lineTo(r*.15,-r*.35)..lineTo(-r*.1,0)..lineTo(r*.14,r*.35)..lineTo(-r*.12,r*.7)..lineTo(0,r),Paint()..color=pale..strokeWidth=3..style=PaintingStyle.stroke..strokeJoin=StrokeJoin.round);
     canvas.restore();
+    final note=Paint()..color=const Color(0xffc6b3e2);
+    for(final q in [center+Offset(r*1.20,-r*.53),center+Offset(-r*1.27,r*.45)]){
+      canvas.drawOval(Rect.fromCenter(center:q,width:14,height:10),note);
+      canvas.drawRect(Rect.fromLTWH(q.dx+4,q.dy-26,3,26),note);
+      canvas.drawPath(Path()..moveTo(q.dx+7,q.dy-26)..lineTo(q.dx+19,q.dy-23)..lineTo(q.dx+7,q.dy-18)..close(),note);
+    }
     for(final p in [Offset(size.width*.2,size.height*.24),Offset(size.width*.81,size.height*.7),Offset(size.width*.84,size.height*.2)]){
       canvas.drawLine(p-const Offset(5,0),p+const Offset(5,0),Paint()..color=const Color(0xffb9a0df)..strokeWidth=1.5);canvas.drawLine(p-const Offset(0,5),p+const Offset(0,5),Paint()..color=const Color(0xffb9a0df)..strokeWidth=1.5);
     }
