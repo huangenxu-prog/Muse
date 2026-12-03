@@ -1127,7 +1127,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       if(trailing!=null)trailing
     ]));
   Widget customChip(String label,bool selected,VoidCallback? tap,{bool mode=false}) =>
-    Semantics(button:true,selected:selected,child:Material(color:selected?accent:tint,
+    Semantics(button:true,selected:selected,child:Material(color:selected?accent:mode?Colors.transparent:tint,
       borderRadius:BorderRadius.circular(mode?12:24),child:InkWell(
         borderRadius:BorderRadius.circular(mode?12:24),
         onTap:tap==null?null:(){FocusManager.instance.primaryFocus?.unfocus();tap();},
@@ -1161,6 +1161,42 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         Icon(Icons.chevron_right,color:subtle,size:18)
       ])));
   Widget customDivider()=>const Divider(height:1,thickness:0.7,color:Color(0xffeee8f3));
+  Future<void> editTemplatePrompt()async{
+    if(taskActive||!templateMode||prompt.text.trim().isEmpty)return;
+    final originalId=templateId, originalTopic=themeTopic.text.trim();
+    var value=prompt.text;
+    final saved=await Navigator.push<String>(context,MaterialPageRoute(builder:(ctx)=>Scaffold(
+      backgroundColor:pageBg,
+      appBar:AppBar(backgroundColor:pageBg,surfaceTintColor:Colors.transparent,
+        title:Text('完整提示词',style:TextStyle(color:heading,fontWeight:FontWeight.w500,fontSize:18)),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx,value),child:const Text('完成'))]),
+      body:SafeArea(child:Padding(padding:const EdgeInsets.all(20),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text('完整音乐描述 · 可编辑',style:TextStyle(color:muted,fontSize:13)),
+        const SizedBox(height:10),
+        Expanded(child:TextFormField(initialValue:value,maxLines:null,expands:true,
+          textAlignVertical:TextAlignVertical.top,style:TextStyle(fontSize:15,height:1.6,color:ink),
+          onChanged:(v)=>value=v,decoration:const InputDecoration(hintText:'音乐描述')))
+      ]))))));
+    if(!mounted||saved==null||taskActive||!templateMode||templateId!=originalId||themeTopic.text.trim()!=originalTopic)return;
+    if(saved.trim().isEmpty){notify('音乐描述不能为空');return;}
+    setState(()=>prompt.text=saved);
+    await saveDraft();
+  }
+  Widget templatePromptPreview()=>AnimatedBuilder(
+    animation:Listenable.merge([themeTopic,prompt]),builder:(context,_) {
+      final current=prompt.text.trim().isNotEmpty&&composedTopic==themeTopic.text.trim()&&composedId==templateId&&templateId!=null;
+      return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        customLabel('音乐描述',trailing:Text(current?'模板已填充':'待智能完善',style:TextStyle(color:subtle,fontSize:12))),
+        customCard(Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          Padding(padding:const EdgeInsets.only(top:8,bottom:3),child:Text(
+            current?prompt.text.trim():'根据创作主题和模板生成音乐描述……',
+            maxLines:3,overflow:TextOverflow.ellipsis,
+            style:TextStyle(fontSize:14,height:1.5,color:current?ink:subtle))),
+          Align(alignment:Alignment.centerRight,child:customInlineAction(
+            '查看与编辑完整提示词',current&&!taskActive?editTemplatePrompt:null))
+        ]))
+      ]);
+    });
   Widget customPage()=>ListView(
     keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,
     padding:const EdgeInsets.fromLTRB(20,4,20,12),children:[
@@ -1170,11 +1206,12 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         SizedBox(width:48,child:TextButton(style:TextButton.styleFrom(padding:EdgeInsets.zero,foregroundColor:muted),onPressed:taskActive?null:newDraft,child:const Text('重置')))
       ]),
       const SizedBox(height:10),
-      Row(children:[
-        Expanded(child:customChip('模板创作',templateMode,taskActive?null:()=>switchCreationMode(true),mode:true)),
-        const SizedBox(width:8),
-        Expanded(child:customChip('自由创作',!templateMode,taskActive?null:()=>switchCreationMode(false),mode:true))
-      ]),
+      Container(padding:const EdgeInsets.all(4),
+        decoration:BoxDecoration(color:tint,borderRadius:BorderRadius.circular(16)),
+        child:Row(children:[
+          Expanded(child:customChip('模板创作',templateMode,taskActive?null:()=>switchCreationMode(true),mode:true)),
+          Expanded(child:customChip('自由创作',!templateMode,taskActive?null:()=>switchCreationMode(false),mode:true))
+        ])),
       const SizedBox(height:14),
       if(templateMode)...[
         customLabel('创作模板',trailing:customInlineAction('刷新',loadingTemplates||taskActive?null:refreshTemplates,icon:Icons.refresh)),
@@ -1193,10 +1230,9 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         const SizedBox(height:14),customLabel('创作主题'),
         customCard(Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
           customField(themeTopic,'描述你的主题、故事或此刻的心情……',lines:3,limit:100,embedded:true,padding:const EdgeInsets.symmetric(vertical:7)),
-          Align(alignment:Alignment.centerRight,child:customInlineAction(preparingTemplate?'正在完善…':'智能完善',taskActive?null:()=>draftLyricAction(composeFirst:true),icon:Icons.auto_awesome_outlined))
+          Align(alignment:Alignment.centerRight,child:customInlineAction(preparingTemplate?'正在完善…':'智能完善',taskActive?null:()=>draftLyricAction(composeFirst:true),icon:Icons.auto_fix_high_outlined))
         ])),
-        const SizedBox(height:14),customLabel('音乐描述',trailing:Text('模板预填 · 可修改',style:TextStyle(color:subtle,fontSize:12))),
-        customField(prompt,'模板生成的音乐描述',lines:3),
+        const SizedBox(height:14),templatePromptPreview(),
         if(templateNotice.isNotEmpty)Padding(padding:const EdgeInsets.only(top:4),child:Text('模板骨架不会直接作为成品歌词提交。',style:TextStyle(color:subtle,fontSize:11))),
       ]else...[
         customLabel('音乐描述'),
@@ -1216,7 +1252,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       ])),
       if(!instrumental)...[
         customCard(Column(children:[
-          customField(lyrics,'写下自己的歌词，或者交给 AI……',lines:4,embedded:true,padding:const EdgeInsets.fromLTRB(0,7,0,9)),
+          customField(lyrics,templateMode?'根据主题和模板生成专属歌词……':'写下自己的歌词，或者交给 AI……',lines:4,embedded:true,padding:const EdgeInsets.fromLTRB(0,7,0,9)),
           customDivider(),
           Row(children:[
             customInlineAction('AI 帮我写',taskActive?null:()=>draftLyricAction(),icon:Icons.auto_awesome_outlined),
