@@ -201,6 +201,26 @@ void main(){
     expect(tester.takeException(),isNull);
     await finishStudio(tester);
   });
+  testWidgets('player shows entire record and all controls on one screen with a long song title',(tester)async{
+    final (_,studio)=await mountStudio(tester);
+    final song=Map<String,dynamic>.from(studio.works.first as Map);
+    song['name']='写一首关于一个人深夜独处、安静释怀的歌，温柔而有故事感。';
+    studio.setState((){studio.playing=song['file'];studio.currentTrack.value=song;});
+    await tester.pump();
+    unawaited(studio.showPlayer(song) as Future<void>);
+    await tester.pumpAndSettle();
+    final controls=find.byKey(const ValueKey('muse-player-controls'));
+    final record=find.byKey(const ValueKey('muse-player-record'));
+    expect(controls.hitTestable(),findsOneWidget);
+    expect(find.text('查看完整歌词').hitTestable(),findsOneWidget);
+    final screen=tester.getRect(find.byType(Scaffold).last);
+    expect(tester.getRect(controls).bottom,lessThanOrEqualTo(screen.bottom));
+    final scroll=tester.state<ScrollableState>(find.ancestor(of:record,matching:find.byType(Scrollable)).first);
+    expect(scroll.position.maxScrollExtent,lessThanOrEqualTo(1.0));
+    expect(tester.takeException(),isNull);
+    await closeRoute(tester);
+    await finishStudio(tester);
+  });
   testWidgets('production homepage, template and free form, works, detail, lyrics render without overflow',(tester)async{
     final (root,studio)=await mountStudio(tester);
     expect(find.text('寻找一点灵感'),findsOneWidget);
