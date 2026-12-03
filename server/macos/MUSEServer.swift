@@ -21,6 +21,8 @@ struct Reply: Decodable {
     var caddyMessage: String?
     var caddyTLSVerified: Bool?
     var logText: String?
+    var logPath: String?
+    var logAvailable: Bool?
     var detected: [String:String]?
     var jobs: [String:Int]?
     var config: EngineConfig?
@@ -56,6 +58,9 @@ struct Settings: Codable {
     @Published var music: [String] = []
     @Published var lyrics: [String] = []
     @Published var logText = "选择日志类型，点击刷新。"
+    @Published var logPath: String?
+    @Published var logAvailable = false
+    @Published var logsWorking = false
     @Published var tlsResult: Bool?
     @Published var lastChecked: Date?
     init() {
@@ -99,6 +104,18 @@ struct Settings: Codable {
         lastChecked = Date()
         working = false
     }
+    func refreshLogs() async {
+        guard !logsWorking, !working else { return }
+        let kind = settings.logKind ?? "engine"
+        logsWorking = true
+        defer { logsWorking = false }
+        let result = await execute("logs")
+        guard kind == (settings.logKind ?? "engine") else { return }
+        let text = result.logText ?? result.message ?? "无法读取日志"
+        if logText != text { logText = text }
+        logPath = result.logPath
+        logAvailable = result.logAvailable == true
+    }
     func perform(_ action: String) {
         guard !working else { return }
         working = true
@@ -114,7 +131,7 @@ struct Settings: Codable {
             note = result.message ?? (result.ok ? "操作成功" : "操作失败")
             if action == "tls" { tlsResult = result.ok }
             if action == "restartCaddy" { tlsResult = result.caddyTLSVerified }
-            if action == "logs" { logText = result.logText ?? note }
+            if action == "logs" { logText = result.logText ?? note; logPath = result.logPath; logAvailable = result.logAvailable == true }
             if action == "detect", let found = result.detected {
                 if let p = found["root"] { settings.root = p }
                 if let p = found["python"] { settings.python = p }
@@ -144,14 +161,8 @@ struct Settings: Codable {
         if p.runModal() == .OK, let url = p.url { value.wrappedValue = url.path }
     }
     func openLogs() {
-        let root = URL(fileURLWithPath: (settings.root as NSString).expandingTildeInPath).appendingPathComponent("muse_data")
-        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/MUSE Server/logs")
-        let kind = settings.logKind ?? "engine"
-        let log = kind == "engine" ? root.appendingPathComponent("engine.log") : dir.appendingPathComponent(kind == "error" ? "gateway-error.log":"gateway.log")
-        if FileManager.default.fileExists(atPath: log.path) { NSWorkspace.shared.open(log) }
-        else if FileManager.default.fileExists(atPath: dir.path) { NSWorkspace.shared.open(dir) }
-        else if FileManager.default.fileExists(atPath: root.path) { NSWorkspace.shared.open(root) }
-        else { note = "暂无日志" }
+        guard logAvailable, let path=logPath else { note = "暂无可打开的日志"; return }
+        NSWorkspace.shared.open(URL(fileURLWithPath:path))
     }
 }
 @MainActor struct Dashboard: View {
@@ -159,6 +170,7 @@ struct Settings: Codable {
     @State private var tab = 0
     @State private var confirm: String?
     @State private var advanced = false
+    @State private var followLogs = true
     @Environment(\.colorScheme) private var scheme
     private let purple = Color(red:0.45,green:0.25,blue:0.77)
     private var paper: Color { Color(nsColor:.windowBackgroundColor) }
@@ -221,7 +233,7 @@ struct Settings: Codable {
                 Button {
                     tab=i
                     if i==1 && vm.engine==nil && vm.status.health==true {vm.perform("models")}
-                    if i==2 {vm.perform("logs")}
+                    if i==2 {Task {await vm.refreshLogs()}}
                 } label: {
                     HStack(spacing:11){
                         Image(systemName:symbols[i]).font(.system(size:15,weight:.medium)).frame(width:20)
@@ -240,7 +252,7 @@ struct Settings: Codable {
             }.padding(.leading,8)
             Divider()
             Text("Apple Silicon").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.leading,8)
-            Text("MUSE Server 0.1.3").font(.caption2).foregroundStyle(.secondary).padding(.leading,8)
+            Text("MUSE Server 0.1.4").font(.caption2).foregroundStyle(.secondary).padding(.leading,8)
         }.padding(18).frame(width:205).frame(maxHeight:.infinity).background(.regularMaterial)
     }
     func surface<Content:View>(@ViewBuilder _ content:()->Content)->some View {
@@ -451,19 +463,50 @@ struct Settings: Codable {
         }
     }
     var logsPane: some View {
-        VStack(alignment:.leading,spacing:15) {
+        VStack(alignment:.leading,spacing:12) {
+            Picker("日志",selection:Binding(get:{vm.settings.logKind ?? "engine"},set:{
+                vm.settings.logKind=$0
+                vm.logText="正在读取…"
+                vm.logPath=nil
+                vm.logAvailable=false
+            })) {
+                Text("创作引擎").tag("engine")
+                Text("网关输出").tag("gateway")
+                Text("网关错误").tag("error")
+                Text("Caddy 输出").tag("caddy")
+                Text("Caddy 错误").tag("caddyError")
+            }.pickerStyle(.segmented)
             HStack {
-                Picker("日志",selection:Binding(get:{vm.settings.logKind ?? "engine"},set:{vm.settings.logKind=$0})) {
-                    Text("创作引擎").tag("engine");Text("网关输出").tag("gateway");Text("网关错误").tag("error")
-                }.pickerStyle(.segmented)
-                Button("刷新"){vm.perform("logs")}.disabled(vm.working)
-                Button("打开原文件"){vm.openLogs()}
+                Toggle("自动跟随最新日志",isOn:$followLogs).toggleStyle(.checkbox)
+                Spacer()
+                if vm.logsWorking {ProgressView().controlSize(.small)}
+                Button("刷新"){Task {await vm.refreshLogs()}}.disabled(vm.logsWorking || vm.working)
+                Button("打开原文件"){vm.openLogs()}.disabled(!vm.logAvailable)
             }
-            ScrollView([.vertical,.horizontal]) {
-                Text(vm.logText).font(.system(size:12,design:.monospaced)).foregroundStyle(Color(red:0.84,green:0.85,blue:0.9))
-                    .textSelection(.enabled).frame(maxWidth:.infinity,alignment:.topLeading).padding(16)
+            if let path=vm.logPath {
+                Text(path).font(.system(size:11,design:.monospaced)).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            ScrollViewReader {proxy in
+                ScrollView([.vertical,.horizontal]) {
+                    VStack(alignment:.leading,spacing:0) {
+                        Text(vm.logText).font(.system(size:12,design:.monospaced))
+                            .foregroundStyle(Color(red:0.84,green:0.85,blue:0.9))
+                            .textSelection(.enabled)
+                            .frame(maxWidth:.infinity,alignment:.leading)
+                        Color.clear.frame(height:1).id("log-end")
+                    }.padding(16).frame(maxWidth:.infinity,alignment:.topLeading)
+                }
+                .onChange(of:vm.logText){_ in
+                    if followLogs {proxy.scrollTo("log-end",anchor:.bottom)}
+                }
             }.frame(minHeight:380).background(Color(red:0.095,green:0.085,blue:0.13),in:RoundedRectangle(cornerRadius:13))
-            Text("仅显示最近 400 行，自动遮盖已知访问密钥。原始日志可能含敏感信息，请勿直接分享。").font(.caption).foregroundStyle(.secondary)
+            Text("每 2 秒刷新当前日志，最多显示最近 400 行。已知密钥自动遮盖；原始文件请勿直接分享。").font(.caption).foregroundStyle(.secondary)
+        }
+        .task(id:vm.settings.logKind ?? "engine"){
+            while !Task.isCancelled {
+                await vm.refreshLogs()
+                try? await Task.sleep(nanoseconds:2_000_000_000)
+            }
         }
     }
 }

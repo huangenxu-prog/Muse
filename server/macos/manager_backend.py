@@ -2,6 +2,7 @@
 import hashlib
 import ipaddress
 import re
+import stat
 import http.client
 import json
 import os
@@ -386,8 +387,12 @@ def detect(c):
                 if check(p) and p not in result:result.append(p)
             except (OSError,ValueError):pass
         return result[0] if len(result)==1 else None
+    deployed=HOME/".local/share/muse-ace-root"
+    if root==resolve(str(HOME/"Desktop"/"ACE-Step-1.5")) and valid_root(deployed):
+        root=deployed.resolve()
+        found["root"]=str(root)
     if not valid_root(root):
-        candidate=unique([HOME/"Desktop"/"ACE-Step-1.5",*list((HOME/"Desktop").glob("ACE-Step*"))],valid_root)
+        candidate=unique([deployed,HOME/"Desktop"/"ACE-Step-1.5",*list((HOME/"Desktop").glob("ACE-Step*"))],valid_root)
         if candidate:root=candidate;found["root"]=str(root)
         else:notices.append("ACE-Step 目录需手动确认")
     if valid_root(root):
@@ -416,7 +421,12 @@ def detect(c):
         if not port_free(8001):
             local_api("/v1/muse/config",key)
         found["adminKeyFile"]=str(p)
-    except Exception:notices.append("管理员密钥未通过验证；请选择运行中网关实际使用的 admin_key.txt")
+    except Exception:
+        try:
+            p,key=read_key(default_admin)
+            if not port_free(8001):local_api("/v1/muse/config",key)
+            found["adminKeyFile"]=str(p)
+        except Exception:notices.append("管理员密钥未通过验证；请选择运行中网关实际使用的 admin_key.txt")
     # Detect only the small project-specific folders, not the entire home directory.
     lyrics=HOME/"Desktop"/"MUSE-lyrics"
     dirs=[lyrics,root/"muse_data"/"lyrics_models",root/"muse_data"/"llama_cpp"]
@@ -452,23 +462,72 @@ def detect(c):
         if p:found["cert"]=str(p)
     return {"detected":found,"message":"自动识别完成。"+("；".join(notices) if notices else "已识别可用路径，未修改正在运行的服务。")}
 
+def agent_log_paths(label):
+    """Read only known agent log destinations, never its environment or arguments."""
+    f=HOME/"Library"/"LaunchAgents"/(label+".plist")
+    try:
+        if f.is_symlink() or not f.is_file() or f.stat().st_size>262144:return {}
+        p=plistlib.loads(f.read_bytes())
+        if p.get("Label")!=label:return {}
+        paths={}
+        for key in ("StandardOutPath","StandardErrorPath"):
+            value=p.get(key)
+            if not isinstance(value,str) or not value:continue
+            path=Path(value).expanduser()
+            if path.is_absolute():paths[key]=path
+        return paths
+    except (OSError,ValueError,TypeError,AttributeError):return {}
+
+def usable_log(path):
+    try:
+        p=path.resolve(strict=True)
+        st=p.stat()
+        # Do not open arbitrary files from a plist, devices, keys or certificates.
+        return stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and (
+            p.suffix.lower() in (".log",".out",".err") or p.name.lower().endswith((".stdout",".stderr")))
+    except (OSError,ValueError):return False
+
+def log_candidates(c,kind):
+    root=resolve(c["root"])
+    deployed=HOME/".local/share/muse-ace-root"
+    cfg=HOME/".config/muse"
+    existing=agent_log_paths("com.muse.gateway")
+    managed=agent_log_paths(LABEL)
+    caddy=agent_log_paths("com.caddy.server")
+    if kind=="engine":
+        # WorkBuddy's deployed root takes precedence over a stale desktop default;
+        # an explicitly selected different custom root remains first.
+        old=root==resolve(str(HOME/"Desktop/ACE-Step-1.5"))
+        roots=[deployed,root] if old else [root,deployed]
+        return [p/"muse_data"/"engine.log" for p in roots]
+    if kind in ("gateway","error"):
+        key="StandardOutPath" if kind=="gateway" else "StandardErrorPath"
+        fallback=cfg/("gateway.stdout.log" if kind=="gateway" else "gateway.stderr.log")
+        own=SUPPORT/"logs"/("gateway.log" if kind=="gateway" else "gateway-error.log")
+        # If the manager's own agent is registered use its destinations first.
+        # Otherwise prefer the deployed agent, without requiring it to be running.
+        primary,secondary=(managed,existing) if managed and loaded() else (existing,managed)
+        return [p for p in (primary.get(key),fallback,secondary.get(key),own) if p is not None]
+    if kind in ("caddy","caddyError"):
+        key="StandardOutPath" if kind=="caddy" else "StandardErrorPath"
+        return [caddy[key]] if key in caddy else []
+    raise ValueError("日志类型不支持")
+
 def read_logs(c):
     root=resolve(c["root"])
-    logs={"engine":root/"muse_data"/"engine.log",
-          "gateway":SUPPORT/"logs"/"gateway.log",
-          "error":SUPPORT/"logs"/"gateway-error.log"}
-    kind=c.get("logKind","engine")
-    if kind not in logs:raise ValueError("日志类型不支持")
-    path=logs[kind]
-    if not path.is_file():
-        return {"logText":"暂无该日志。外部网关的启动日志可能位于原服务目录。"}
+    kind=c.get("logKind") or "engine"
+    candidates=log_candidates(c,kind)
+    path=next((p.resolve() for p in candidates if usable_log(p)),None)
+    if path is None:
+        return {"logText":"尚未找到可读日志文件。服务未输出日志或实际日志路径未配置。","logPath":str(candidates[0]) if candidates else None,"logAvailable":False}
+    
     # Read only the recent 64 KiB; discard the truncated first line.
     with path.open("rb") as f:
         size=f.seek(0,os.SEEK_END)
         f.seek(max(0,size-65536))
         raw=f.read(65536).decode("utf-8",errors="replace")
     if size>65536:raw=raw.partition("\n")[2]
-    for filename in (c.get("key"),c.get("adminKeyFile"),root/"muse_data"/"admin_key.txt"):
+    for filename in (c.get("key"),c.get("adminKeyFile"),root/"muse_data"/"admin_key.txt",HOME/".local/share/muse-ace-root/muse_data/admin_key.txt"):
         if not filename:continue
         try:
             key=read_key(filename)[1]
@@ -476,7 +535,7 @@ def read_logs(c):
         except (OSError,ValueError):pass
     raw=re.sub(r"(?i)(Bearer\s+)[^\s\"',;]+",r"\1[REDACTED]",raw)
     raw=re.sub(r"(?i)((?:ACESTEP_API_KEY|--api-key)\s*[=: ]\s*)[^\s\"',;]+",r"\1[REDACTED]",raw)
-    return {"logText":"\n".join(raw.splitlines()[-400:]) or "日志为空"}
+    return {"logText":"\n".join(raw.splitlines()[-400:]) or "日志为空","logPath":str(path),"logAvailable":True}
 
 def main():
     os.umask(0o077)

@@ -106,4 +106,35 @@ class ManagerTests(unittest.TestCase):
             self.assertTrue(result["caddyTLSVerified"])
             ctl.assert_called_once_with("kickstart","-k",m.DOMAIN+"/local.caddy")
 
+    def test_logs_use_workbuddy_root_and_real_agent_destinations(self):
+        import plistlib
+        with tempfile.TemporaryDirectory() as d, patch.object(m,"HOME",Path(d)),patch.object(m,"SUPPORT",Path(d)/"support"):
+            home=Path(d)
+            deployed=home/".local/share/muse-ace-root/muse_data";deployed.mkdir(parents=True)
+            (deployed/"engine.log").write_text("actual engine output")
+            stale=home/"Desktop/ACE-Step-1.5/muse_data";stale.mkdir(parents=True)
+            (stale/"engine.log").write_text("old output")
+            agents=home/"Library/LaunchAgents";agents.mkdir(parents=True)
+            cfg=home/".config/muse";cfg.mkdir(parents=True)
+            out=cfg/"gateway.stdout.log";out.write_text("live gateway")
+            err=cfg/"gateway.stderr.log";err.write_text("gateway error")
+            caddy=cfg/"caddy.log";caddy.write_text("caddy output")
+            for label,stdout,stderr in (("com.muse.gateway",out,err),("com.caddy.server",caddy,caddy)):
+                (agents/(label+".plist")).write_bytes(plistlib.dumps({"Label":label,"StandardOutPath":str(stdout),"StandardErrorPath":str(stderr)}))
+            c={"root":str(stale.parent)}
+            for kind,expected in (("engine","actual engine output"),("gateway","live gateway"),("error","gateway error"),("caddy","caddy output")):
+                result=m.read_logs({**c,"logKind":kind})
+                self.assertTrue(result["logAvailable"])
+                self.assertEqual(result["logText"],expected)
+
+    def test_logs_refuse_non_log_secret_and_missing_paths(self):
+        import plistlib
+        with tempfile.TemporaryDirectory() as d,patch.object(m,"HOME",Path(d)):
+            root=Path(d);agents=root/"Library/LaunchAgents";agents.mkdir(parents=True)
+            secret=root/"admin_key.txt";secret.write_text("never display")
+            (agents/"com.caddy.server.plist").write_bytes(plistlib.dumps({"Label":"com.caddy.server","StandardOutPath":str(secret)}))
+            result=m.read_logs({"root":d,"logKind":"caddy"})
+            self.assertFalse(result["logAvailable"])
+            self.assertNotIn("never display",result["logText"])
+
 if __name__=="__main__":unittest.main()
