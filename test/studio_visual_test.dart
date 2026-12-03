@@ -169,6 +169,38 @@ void main(){
     expect(tester.takeException(),isNull);
     await finishStudio(tester);
   });
+  testWidgets('inline lyric waiting keeps custom creation and credit fields available',(tester)async{
+    final (_,studio)=await mountStudio(tester);
+    studio.setState((){
+      studio.tab=0;studio.customCreation=true;studio.templateMode=false;
+      studio.prompt.text='一杯咖啡';studio.lyrics.text='原有歌词';
+      studio.inlineLyricStarting=true;studio.busy=true;
+    });
+    await tester.pump(const Duration(milliseconds:200));
+    await reveal(tester,find.text('正在为你写词'));
+    expect(find.text('正在为你写词'),findsOneWidget);
+    expect(find.text('音乐创作'),findsNothing);
+    expect(studio.lyrics.text,'原有歌词');
+    await reveal(tester,find.text('作品名称与署名'));
+    await tester.tap(find.text('作品名称与署名'));
+    await tester.pump(const Duration(milliseconds:350));
+    final credit=find.byWidgetPredicate((w)=>w is TextField&&w.decoration?.hintText=='歌曲名称');
+    await reveal(tester,credit);
+    expect(tester.widget<TextField>(credit).enabled,isTrue);
+    await tester.enterText(credit,'咖啡时光');
+    studio.setState((){
+      studio.inlineLyricStarting=false;studio.busy=false;
+      studio.lyrics.text='晨光落在窗台';studio.inlineLyricNote='歌词已写好';
+    });
+    await tester.pump(const Duration(milliseconds:350));
+    await reveal(tester,find.text('歌词已写好'));
+    expect(find.text('歌词已写好'),findsOneWidget);
+    expect(studio.lyrics.text,'晨光落在窗台');
+    expect(studio.songName.text,'咖啡时光');
+    expect(studio.customCreation,true);
+    expect(tester.takeException(),isNull);
+    await finishStudio(tester);
+  });
   testWidgets('production homepage, template and free form, works, detail, lyrics render without overflow',(tester)async{
     final (root,studio)=await mountStudio(tester);
     expect(find.text('寻找一点灵感'),findsOneWidget);
