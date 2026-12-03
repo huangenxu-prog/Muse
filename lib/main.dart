@@ -610,7 +610,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                 TextButton(onPressed:()=>Navigator.pop(c,(item,true)),child:const Text('再次创作')),
                 const Spacer(),
                 IconButton(tooltip:'删除记录',icon:const Icon(Icons.delete_outline,color:Color(0xffb65e72),size:19),onPressed:()async{
-                  final yes=await showDialog<bool>(context:c,builder:(d)=>AlertDialog(title:const Text('删除歌词记录？'),content:const Text('仅删除此条歌词历史，不影响已生成的音乐作品。'),actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:const Text('取消')),TextButton(onPressed:()=>Navigator.pop(d,true),child:const Text('删除'))]));
+                  final yes=await showDialog<bool>(context:c,builder:(d)=>AlertDialog(title:const Text('删除歌词记录？'),content:const Text('仅删除此条歌词历史，不影响已生成的音乐作品。'),actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:const Text('取消')),FilledButton(style:FilledButton.styleFrom(backgroundColor:const Color(0xffb65e72)),onPressed:()=>Navigator.pop(d,true),child:const Text('删除'))]));
                   if(yes==true&&mounted){await deleteLyricHistory(item);if(c.mounted)refresh((){});}
                 })
               ]else TextButton(onPressed:(){if(currentJob!=null){Navigator.pop(c);unawaited(showTask());}},child:const Text('查看进度'))
@@ -689,7 +689,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       if(mounted&&pending==null&&!taskViewOpen)notify(status);
     }finally{a?.close();if(mounted)setState((){busy=false;writingLyrics=false;});}
   }
-  Future<void> useLyrics()async{
+  Future<void> useLyrics({VoidCallback? onAccepted})async{
     final value=lyricOutput.text.trim();
     if(value.isEmpty)return;
     if(taskActive){notifyCreationBusy();return;}
@@ -697,6 +697,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('为这首歌词谱曲？'),content:const Text('将带上这首歌词继续谱曲，当前草稿会被替换，已保存的作品不受影响。'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('取消')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('替换'))]));
       if(yes!=true||!mounted)return;
     }
+    if(!mounted||taskActive)return;
+    onAccepted?.call();
     FocusManager.instance.primaryFocus?.unfocus();
     if(mounted)setState((){
       previousLyrics=lyrics.text;lyrics.text=value;aiLyricsSelected=false;
@@ -1302,6 +1304,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
           TextButton(onPressed: () => Navigator.pop(ctx,c.text.trim()),child: const Text('保存'))]));
         if (name != null && name.isNotEmpty && mounted) { setState(() => w['name']=name); await persist(); }
+        await Future<void>.delayed(const Duration(milliseconds:350));c.dispose();
       } else if (action == 'delete') {
         if (!mounted) return;
         final yes = await showDialog<bool>(context: context,builder: (ctx)=>AlertDialog(
@@ -1791,6 +1794,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if(lyricResultOpen||lyricOutput.text.trim().isEmpty||!mounted)return;
     lyricResultOpen=true;showLyricTags=false;
     String? next;
+    bool openingMusic=false;
     try{
       await Navigator.push<void>(context,MaterialPageRoute(builder:(ctx)=>StatefulBuilder(builder:(c,refresh){
         final content=lyricsForReading(lyricOutput.text,sections:showLyricTags);
@@ -1824,7 +1828,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
               const SizedBox(width:8),Expanded(child:museActionCard('复制歌词',Icons.copy_outlined,copy))
             ]),
             const SizedBox(height:12),
-            Material(color:accent,borderRadius:BorderRadius.circular(18),child:InkWell(borderRadius:BorderRadius.circular(18),onTap:taskActive?notifyCreationBusy:(){next='music';Navigator.pop(c);},child:Padding(padding:const EdgeInsets.symmetric(vertical:16,horizontal:8),child:Column(children:[
+            Material(color:accent,borderRadius:BorderRadius.circular(18),child:InkWell(borderRadius:BorderRadius.circular(18),onTap:taskActive?notifyCreationBusy:()async{if(openingMusic)return;openingMusic=true;try{await useLyrics(onAccepted:(){if(c.mounted)Navigator.pop(c);});}finally{openingMusic=false;}},child:Padding(padding:const EdgeInsets.symmetric(vertical:16,horizontal:8),child:Column(children:[
               const Row(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(Icons.music_note_outlined,color:Colors.white,size:21),SizedBox(width:5),Text('把它变成一首歌',style:TextStyle(color:Colors.white,fontSize:17))]),
               const SizedBox(height:6),Text('为这段文字配上旋律',textAlign:TextAlign.center,style:TextStyle(color:Colors.white.withValues(alpha:.8),fontSize:12))
             ])))),
@@ -1833,7 +1837,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       })));
     }finally{lyricResultOpen=false;}
     if(!mounted)return;
-    if(next=='again'){final prior=lyricHistory.where((v)=>historyId(v)==lyricRecordId).firstOrNull;await generateLyrics(historyRetry:prior);}else if(next=='music'){await useLyrics();}
+    if(next=='again'){final prior=lyricHistory.where((v)=>historyId(v)==lyricRecordId).firstOrNull;await generateLyrics(historyRetry:prior);}
   }
   Future<String?> editText(String label,String initial)async{
     var value=initial;
@@ -1841,12 +1845,13 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   }
   String workDuration(Map<String,dynamic> w){final n=w['duration'];return n is num&&n.isFinite&&n>=0?clock(Duration(seconds:n.round())):'—';}
   bool isInstrumentalWork(Map<String,dynamic> w){final t=(w['lyrics']??'').toString().trim().toLowerCase();return t.isEmpty||t=='[instrumental]'||t=='[inst]';}
-  Future<void> versionAction(Map<String,dynamic> w,String type)async{
+  Future<void> versionAction(Map<String,dynamic> w,String type,{VoidCallback? onAccepted})async{
     if(taskActive){notifyCreationBusy();return;}
     final old=w['draft'];
     if(old is! Map){notify('这首旧作品缺少原来的创作内容，无法直接再次创作');return;}
     final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('创作新的版本'),content:const Text('将沿用这首歌的创作内容，替换当前草稿。原作品仍会保留。'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('取消')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('继续'))]));
     if(yes!=true||!mounted||taskActive)return;
+    onAccepted?.call();
     setState((){applyDraft(Map<String,dynamic>.from(old));creationGroup=workGroup(w);songName.text=w['name'].toString();tab=0;customCreation=true;});
     await saveDraft();
     if(!mounted||taskActive)return;
@@ -1938,7 +1943,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         for(final pair in [[('换个声音','voice',Icons.mic_none),('换种风格','style',Icons.music_note_outlined)],[('修改歌词','edit_lyrics',Icons.edit_note_rounded),('再生成一版','again',Icons.refresh)]])...[
           Row(children:[for(var i=0;i<pair.length;i++)...[
             if(i>0)const SizedBox(width:8),
-            Expanded(child:SizedBox(height:47,child:TextButton.icon(style:TextButton.styleFrom(backgroundColor:Colors.white,foregroundColor:heading,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(15))),onPressed:taskActive?notifyCreationBusy:chosen['draft'] is! Map?null:(){selected=pair[i].$2;Navigator.pop(c);},icon:Icon(pair[i].$3,color:accent,size:18),label:Text(pair[i].$1,style:const TextStyle(fontSize:14)))))
+            Expanded(child:SizedBox(height:47,child:TextButton.icon(style:TextButton.styleFrom(backgroundColor:Colors.white,foregroundColor:heading,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(15))),onPressed:taskActive?notifyCreationBusy:chosen['draft'] is! Map?null:()async{if(operating)return;operating=true;try{await versionAction(chosen,pair[i].$2=='edit_lyrics'?'lyrics':pair[i].$2,onAccepted:(){if(c.mounted)Navigator.pop(c);});}finally{operating=false;}},icon:Icon(pair[i].$3,color:accent,size:18),label:Text(pair[i].$1,style:const TextStyle(fontSize:14)))))
           ]]),const SizedBox(height:8)
         ],
         Row(children:[Expanded(child:musePrimary('分享作品',Icons.share_outlined,()=>unawaited(detailAction(c,()=>refresh((){}),'share_video',chosen)))),const SizedBox(width:8),Expanded(child:SizedBox(height:54,child:TextButton.icon(style:TextButton.styleFrom(backgroundColor:Colors.white,foregroundColor:accent,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),onPressed:()=>unawaited(detailAction(c,()=>refresh((){}),'export',chosen)),icon:const Icon(Icons.download_outlined,size:19),label:const Text('导出歌曲',style:TextStyle(fontSize:16)))))]),
