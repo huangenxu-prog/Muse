@@ -151,6 +151,19 @@ def ensure_engine(j):
         except (OSError,RuntimeError):pass
         time.sleep(1)
     raise TimeoutError("模型加载超时")
+def chinese_lyrics(value):
+    """Accept an original Chinese text, never attempt to reverse phonetic tokens."""
+    for key in ("lyrics_zh", "display_lyrics", "original_lyrics", "lyrics"):
+        text=value.get(key)
+        if not isinstance(text,str) or not text.strip():
+            continue
+        plain=re.sub(r"\[[^\]\n]+\]","",text)
+        han=len(re.findall(r"[\u3400-\u9fff]",plain))
+        phonetic=len(re.findall(r"\b[a-zA-ZüÜvV]+[1-5]\b",plain))
+        if han and not (phonetic>=4 and phonetic>han):
+            return text.strip()
+    raise ValueError("歌词模型未返回有效中文汉字原文，请检查歌词模型设置后重试")
+
 def call_lyrics(j):
     # Blocking HTTP runs separately so the supervisor can terminate the engine on cancel.
     result=[]
@@ -160,7 +173,7 @@ def call_lyrics(j):
                 p=j["payload"]
                 seconds=int(p.get("duration",30))
                 lines=max(4,min(48,round(seconds/4)))
-                body={"messages":[{"role":"system","content":"你是中文歌曲作词人。只输出原创中文歌词，使用 [Verse] 和 [Chorus] 等段落标签，不解释，不输出歌名或音乐描述。严格控制行数。"},{"role":"user","content":f"主题：{p.get('prompt','')}。风格：{p.get('style','')}。时长：{seconds}秒。人声：{p.get('voice','自动')}。写约{lines}行歌词，每行简短自然。"}],"max_tokens":min(768,max(96,lines*15)),"temperature":0.8,"stream":False}
+                body={"messages":[{"role":"system","content":"你是中文歌曲作词人。只输出原创中文歌词，使用 [Verse] 和 [Chorus] 等段落标签，不解释，不输出歌名或音乐描述。严格控制行数。必须用中文汉字，不得输出拼音或数字声调。"},{"role":"user","content":f"主题：{p.get('prompt','')}。风格：{p.get('style','')}。时长：{seconds}秒。人声：{p.get('voice','自动')}。写约{lines}行歌词，每行简短自然。"}],"max_tokens":min(768,max(96,lines*15)),"temperature":0.8,"stream":False}
                 response=rpc("/v1/chat/completions",body,timeout=180)
                 value=response["choices"][0]["message"]["content"].strip()
                 if not value:raise RuntimeError("文本模型没有返回歌词")
@@ -173,7 +186,8 @@ def call_lyrics(j):
     check_cancel(j)
     ok,value=result[0]
     if not ok:raise value
-    return [{"lyrics":value["lyrics"]}]
+    text=chinese_lyrics(value)
+    return [{"lyrics":text,"lyrics_zh":text}]
 def call_music(j):
     body=dict(j["payload"])
     body["audio_format"]=j["config"]["audio_format"]
