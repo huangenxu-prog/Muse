@@ -4,12 +4,26 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
-const museLanAddress='http://192.168.1.102:8001';
+const museLanAddress='http://192.168.1.108:8001';
+const museServerGeneration='mac-20261203';
 const musePublicAddress='https://39.174.168.96:8443';
-const _caDer='MIIBojCCAUmgAwIBAgIQbRdUhdhH8NQ9TToP5plLdjAKBggqhkjOPQQDAjAwMS4wLAYDVQQDEyVDYWRkeSBMb2NhbCBBdXRob3JpdHkgLSAyMDI2IEVDQyBSb290MB4XDTI2MTIwMjExMzkzOFoXDTM2MTAxMDExMzkzOFowMDEuMCwGA1UEAxMlQ2FkZHkgTG9jYWwgQXV0aG9yaXR5IC0gMjAyNiBFQ0MgUm9vdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABKkBhGDQPIsNhlEYURr1RUcOOPWxg6sbF3+1J+NF6gocfQwLnsgYvp6v0e9fPORUX2LlfI+0zdv7wAC3WED9y5WjRTBDMA4GA1UdDwEB/wQEAwIBBjASBgNVHRMBAf8ECDAGAQH/AgEBMB0GA1UdDgQWBBROhdZg4I9XfhTzMhqrnvACa5MTRDAKBggqhkjOPQQDAgNHADBEAiB/ltf/C6cFh0E1k2MWTytQoboW0OTxKsRA/QZjWQbNDQIgScyylSMIBRGjoS0C8cEUSShxT4Z8bT6nu6zo8QdqKdo=';
-// Public CA only. SHA256 CD:50:82:EC:2E:E2:43:A0:46:A4:20:87:52:92:F3:EC:F8:5B:D5:42:CA:5D:40:39:92:9A:CC:CA:0A:77:ED:E5.
+const _caDer='MIIBozCCAUqgAwIBAgIRAPx6bLOyQkXIfS75fpXz2DMwCgYIKoZIzj0EAwIwMDEuMCwGA1UEAxMlQ2FkZHkgTG9jYWwgQXV0aG9yaXR5IC0gMjAyNiBFQ0MgUm9vdDAeFw0yNjEyMDMwNDMwMTVaFw0zNjEwMTEwNDMwMTVaMDAxLjAsBgNVBAMTJUNhZGR5IExvY2FsIEF1dGhvcml0eSAtIDIwMjYgRUNDIFJvb3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARPHo+3Yx3EoQuiEbuVZod/LBHiHi/mgIscH8NsObMWl4QwVlczmrDzAQVw06c/7fgOc7O/BS5TE+8my/8zz1tXo0UwQzAOBgNVHQ8BAf8EBAMCAQYwEgYDVR0TAQH/BAgwBgEB/wIBATAdBgNVHQ4EFgQU7b4UFg5yFOkYhzP6Bph+J31ZgEIwCgYIKoZIzj0EAwIDRwAwRAIgcoxpaQ/3N4TSJUqb1NtwgwDH+iTCw4F3gp95BtLlPD4CIB3WxhNlgxA0yLT74K8jmzAYJ/Fa5Qa3qpK+kmI4DPSs';
+// Public CA only. SHA256 C4:8D:E3:06:33:77:9C:9A:A5:A8:91:EA:EE:64:71:81:26:73:03:E7:20:AA:70:30:29:18:A5:54:A4:33:29:EE.
 bool isMusePublic(Uri uri)=>uri.scheme=='https'&&uri.host=='39.174.168.96'&&uri.port==8443;
-bool isMuseLan(Uri uri)=>uri.scheme=='http'&&uri.host=='192.168.1.102'&&uri.port==8001;
+bool isMuseLan(Uri uri)=>uri.scheme=='http'&&uri.host=='192.168.1.108'&&uri.port==8001;
+bool isLegacyMuseLan(Uri uri)=>uri.scheme=='http'&&uri.host=='192.168.1.102'&&uri.port==8001;
+
+// Public address stayed the same, but the old Windows server's task database
+// was not migrated. Never retry an old intent on the replacement Mac.
+bool isLegacyWindowsJob(Map<String,dynamic> job){
+  if(job['server_generation']==museServerGeneration)return false;
+  final uri=Uri.tryParse(job['server']?.toString()??'');
+  return uri!=null&&(isMusePublic(uri)||isLegacyMuseLan(uri));
+}
+String migrateMuseLanAddress(String address){
+  final uri=Uri.tryParse(address);
+  return uri!=null&&isLegacyMuseLan(uri)?museLanAddress:address;
+}
 bool isPrivateHost(String host){
   final p=host.split('.').map(int.tryParse).toList();
   return p.length==4&&p.every((x)=>x!=null&&x>=0&&x<=255)&&

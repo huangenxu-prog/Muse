@@ -7,6 +7,14 @@ import 'package:muse/ace_api.dart';
 import 'package:muse/muse_network.dart';
 
 void main() {
+  test('Mac address migration does not change unrelated hosts or replay old jobs',(){
+    expect(migrateMuseLanAddress('http://192.168.1.102:8001'),museLanAddress);
+    expect(migrateMuseLanAddress('http://192.168.1.99:8001'),'http://192.168.1.99:8001');
+    expect(isLegacyWindowsJob({'server':musePublicAddress,'submitted':false}),isTrue);
+    expect(isLegacyWindowsJob({'server':'http://192.168.1.102:8001','submitted':true}),isTrue);
+    expect(isLegacyWindowsJob({'server':musePublicAddress,'server_generation':museServerGeneration}),isFalse);
+    expect(isLegacyWindowsJob({'server':'https://example.com'}),isFalse);
+  });
   test('actual embedded MUSE CA parses into a private TLS context',(){
     // Not a MockClient: exercise the runtime's real certificate parser on CI.
     expect(museRootPem,startsWith('-----BEGIN CERTIFICATE-----\n'));
@@ -18,7 +26,8 @@ void main() {
     expect(isMusePublic(Uri.parse(musePublicAddress)),isTrue);
     expect(isMusePublic(Uri.parse('https://39.174.168.96:443')),isFalse);
     expect(isMusePublic(Uri.parse('https://example.com:8443')),isFalse);
-    expect(isPrivateHost('192.168.1.102'),isTrue);
+    expect(isPrivateHost('192.168.1.108'),isTrue);
+    expect(isMuseLan(Uri.parse(museLanAddress)),isTrue);
     expect(isPrivateHost('39.174.168.96'),isFalse);
   });
   test('same HTTPS origin falls back with unchanged idempotent submission',()async{

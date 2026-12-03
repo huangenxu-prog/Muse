@@ -202,8 +202,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         prefs=p; works=list;
         final oldServer=p.getString('server')??'';
         final oldUri=Uri.tryParse(oldServer);
-        final migrate=oldServer.isEmpty||(oldUri!=null&&(isMusePublic(oldUri)||isMuseLan(oldUri)));
-        address.text=p.getString('server_lan')??(migrate?museLanAddress:oldUri?.scheme=='http'?oldServer:'');
+        final migrate=oldServer.isEmpty||(oldUri!=null&&(isMusePublic(oldUri)||isMuseLan(oldUri)||isLegacyMuseLan(oldUri)));
+        address.text=migrateMuseLanAddress(p.getString('server_lan')??(migrate?museLanAddress:oldUri?.scheme=='http'?oldServer:''));
         remoteAddress.text=p.getString('server_public')??(migrate?musePublicAddress:oldUri?.scheme=='https'?oldServer:'');
         token.text=key; adminKey.text=admin; pending=job?['kind']=='lyrics'?job:null; musicJobs=records;
         try { final d=p.getString('draft'); if(d!=null) applyDraft(Map<String,dynamic>.from(jsonDecode(d) as Map)); } catch(_) {}
@@ -251,6 +251,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   }
   AceApi api({void Function(String)? onRoute})=>AceApi(serverAddress,key:token.text.trim(),lanHost:localTlsHost,onRoute:onRoute);
   AceApi jobApi(Map<String,dynamic> job){
+    if(isLegacyWindowsJob(job))throw const FormatException('旧 Windows 服务器任务未迁移，请清除失效记录后重新创作');
     var endpoint=job['server'].toString();
     var host=job['lan_host']?.toString();
     // Migrate older pending records only for the explicitly known same MUSE server.
@@ -358,7 +359,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       a=api();
       final payload=<String,dynamic>{'prompt':lyricTopic.text.trim(),'style':lyricStyle=='自定义'?lyricCustom.text.trim():lyricStyle=='自动'?'':lyricStyle,'duration':lyricDuration,'voice':'自动'};
       await saveConnection();
-      final job=<String,dynamic>{'id':newRequestId(),'submitted':false,'server':serverAddress,'lan_host':localTlsHost,'kind':'lyrics','created':DateTime.now().toIso8601String(),'payload':payload,'description':lyricTopic.text.trim(),'phase':'submitting','message':'正在提交任务…'};
+      final job=<String,dynamic>{'id':newRequestId(),'submitted':false,'server':serverAddress,'lan_host':localTlsHost,'server_generation':museServerGeneration,'kind':'lyrics','created':DateTime.now().toIso8601String(),'payload':payload,'description':lyricTopic.text.trim(),'phase':'submitting','message':'正在提交任务…'};
       await savePending(job);
       if(mounted){setState((){});unawaited(showTask(job));}
       await submitIntent(a,job);
@@ -392,7 +393,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       final description=prompt.text.trim();
       final payload=AceApi.payload(prompt:description,lyrics:lyrics.text,instrumental:instrumental,duration:duration,
         voice:{'自动':'自动','男声':'male vocals','女声':'female vocals','男女合唱':'male and female duet'}[voice]!,style:resolvedStyle);
-      final job=<String,dynamic>{'id':newRequestId(),'submitted':false,'server':serverAddress,'lan_host':localTlsHost,'kind':'music',
+      final job=<String,dynamic>{'id':newRequestId(),'submitted':false,'server':serverAddress,'lan_host':localTlsHost,'server_generation':museServerGeneration,'kind':'music',
         'created':DateTime.now().toIso8601String(),'description':description,'name':songName.text.trim().isEmpty?description.characters.take(20).toString():songName.text.trim(),
         'author':author.text.trim(),'payload':payload,'draft':draft(),'phase':'submitting','message':'正在提交任务…'};
       await saveConnection();
@@ -562,7 +563,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
               SizedBox(width:double.infinity,child:FilledButton(onPressed:()=>Navigator.pop(ctx),child:const Text('后台创作'))),
               const SizedBox(height:16),
               HoldToCancel(key:ValueKey(job['id']),enabled:!cancelBusy&&job['phase']!='saving'&&job['phase']!='cancelling'&&job['submitted']!=false,label:cancelBusy||job['phase']=='cancelling'?'正在取消…':'长按 5 秒取消创作',onCancel:(){if(lyricJob){if(pending==job)unawaited(cancelPending());}else{unawaited(cancelMusic(job));}}),
-              if(retry&&job['submitted']==true)TextButton(onPressed:()=>lyricJob?discardMissing():discardMusicRecord(job),child:const Text('清除失效记录'))
+              if(retry&&(job['submitted']==true||isLegacyWindowsJob(job)))TextButton(onPressed:()=>lyricJob?discardMissing():discardMusicRecord(job),child:const Text('清除失效记录'))
             ]else if(result!=null)...[
               Text(result['name'].toString(),textAlign:TextAlign.center,style:TextStyle(fontSize:22,fontWeight:FontWeight.w600,color:heading)),
               const SizedBox(height:5),Text('${authorLabel(result)} · ${workDuration(result)}',style:TextStyle(color:muted)),
@@ -930,7 +931,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       const Divider(height:24),
       TextField(controller:address,onChanged:connectionEdited,onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,
         enabled:!taskActive&&!checking,keyboardType:TextInputType.url,autocorrect:false,
-        decoration:const InputDecoration(labelText:'内网地址',hintText:'http://192.168.1.102:8001',prefixIcon:Icon(Icons.wifi))),
+        decoration:const InputDecoration(labelText:'内网地址',hintText:'http://192.168.1.108:8001',prefixIcon:Icon(Icons.wifi))),
       const Divider(height:18),
       TextField(controller:remoteAddress,onChanged:connectionEdited,onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,
         enabled:!taskActive&&!checking,keyboardType:TextInputType.url,autocorrect:false,
