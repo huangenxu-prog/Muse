@@ -50,7 +50,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   bool customCreation=false;
   bool templateMode=true,loadingTemplates=false,preparingTemplate=false,lyricsToDraft=false,showLyricTags=false;
   String? templateId;
-  String templateStatus='', templateNotice='', composedTopic='', composedId='';
+  String templateStatus='', composedTopic='', composedId='', chineseDescription='';
   String lyricEmotion='自动';
   final themeTopic=TextEditingController();
   List<PromptTemplate> templates=[];
@@ -59,7 +59,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Map<String,dynamic>? lastFailure;
   List<PromptTemplate> get availableTemplates=>templates;
   PromptTemplate? get selectedTemplate=>templates.where((t)=>t['id']==templateId).firstOrNull;
-  String get templateTitle=>selectedTemplate?['name']?.toString()??'选择创作模板';
+  String get templateTitle=>selectedTemplate==null?'选择创作模板':templateName(selectedTemplate!);
   String get selectedTemplateStyle=>selectedTemplate==null?'':templateTitle;
   bool get composing=>preparingTemplate||loadingTemplates;
   int inspirationPage=0;
@@ -182,7 +182,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     }
   }
   Map<String,dynamic> draft()=>{'name':songName.text,'author':author.text,'prompt':prompt.text,'lyrics':lyrics.text,
-    'custom':custom.text,'style':style,'duration':duration,'voice':voice,'instrumental':instrumental,'group_id':creationGroup,'template_mode':templateMode,'template_id':templateMode?templateId:null,'template_name':templateMode?selectedTemplateStyle:null,'theme_topic':themeTopic.text,'composed_topic':composedTopic,'composed_id':composedId};
+    'custom':custom.text,'style':style,'duration':duration,'voice':voice,'instrumental':instrumental,'group_id':creationGroup,'template_mode':templateMode,'template_id':templateMode?templateId:null,'template_name':templateMode?selectedTemplateStyle:null,'theme_topic':themeTopic.text,'composed_topic':composedTopic,'composed_id':composedId,'chinese_description':chineseDescription};
   void applyDraft(Map<String,dynamic> d) {
     songName.text=d['name']?.toString()??'';
     if(d.containsKey('author'))author.text=d['author']?.toString()??'';
@@ -203,7 +203,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     templateId=d['template_id']?.toString();
     themeTopic.text=d['theme_topic']?.toString()??'';
     composedTopic=d['composed_topic']?.toString()??'';composedId=d['composed_id']?.toString()??'';
-    templateNotice='';
+    chineseDescription=d['chinese_description']?.toString()??'';
   }
   Future<void> newDraft() async {
     if(busy || pending!=null) return;
@@ -390,7 +390,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if(mounted)setState((){});
   }
   List<String> get lyricStyles=>['自动',...templates.map((t)=>t['id'].toString()),'自定义'];
-  String lyricStyleLabel(String id)=>id=='自动'?'自由发挥':templates.where((t)=>t['id']==id).firstOrNull?['name']?.toString()??(id=='自定义'?'自定义':id);
+  String lyricStyleLabel(String id)=>id=='自动'?'自由发挥':displayStyle(templates.where((t)=>t['id']==id).firstOrNull?['name']?.toString()??id);
   Future<void> refreshTemplates() async {
     if(!connectionConfigured||loadingTemplates)return;
     final endpoint=serverAddress;
@@ -432,15 +432,32 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     });
     scheduleDraft();
   }
+  (IconData,Color,Color) templateArt(PromptTemplate item){
+    final n=templateName(item);
+    if(n.contains('抒情'))return (Icons.favorite_border,const Color(0xfff3e4ed),const Color(0xffa35d82));
+    if(n.contains('民谣'))return (Icons.music_note_outlined,const Color(0xffe2ebe5),const Color(0xff527763));
+    if(n.contains('电子'))return (Icons.graphic_eq,const Color(0xffe7ddf6),const Color(0xff7955ba));
+    if(n.contains('说唱'))return (Icons.mic_none,const Color(0xfff3eadc),const Color(0xff957044));
+    if(n.contains('摇滚'))return (Icons.bolt_outlined,const Color(0xfff3dfdf),const Color(0xffa66565));
+    if(n.contains('古风'))return (Icons.air,const Color(0xffe1e9ed),const Color(0xff587d91));
+    return (Icons.nights_stay_outlined,const Color(0xffe6e0f2),const Color(0xff77619c));
+  }
+  Widget templateIcon(PromptTemplate item){
+    final art=templateArt(item);
+    return Container(width:44,height:44,alignment:Alignment.center,decoration:BoxDecoration(color:art.$2,borderRadius:BorderRadius.circular(12)),child:Icon(art.$1,color:art.$3,size:22));
+  }
   Future<void> selectTemplate()async{
     if(taskActive)return;
     if(templates.isEmpty)await refreshTemplates();
     if(!mounted||templates.isEmpty)return;
-    final value=await showModalBottomSheet<String>(context:context,isScrollControlled:true,showDragHandle:true,backgroundColor:pageBg,builder:(c)=>SafeArea(child:ListView(shrinkWrap:true,padding:const EdgeInsets.all(20),children:[
-      Text('选择创作模板',style:TextStyle(fontSize:24,fontWeight:FontWeight.w700,color:heading)),const SizedBox(height:14),
-      for(final item in templates)Padding(padding:const EdgeInsets.only(bottom:8),child:panel(ListTile(contentPadding:EdgeInsets.zero,leading:CircleAvatar(backgroundColor:tint,child:Icon(Icons.music_note,color:accent)),title:Text(templateName(item),style:TextStyle(color:heading,fontWeight:FontWeight.w600)),subtitle:Text(item['scene'].toString()),trailing:Icon(item['id']==templateId?Icons.check_circle:Icons.chevron_right,color:accent),onTap:()=>Navigator.pop(c,item['id'].toString()))))
-    ])));
-    if(value!=null&&mounted){setState((){templateId=value;composedId='';});scheduleDraft();}
+    final value=await Navigator.push<String>(context,MaterialPageRoute(builder:(c)=>Scaffold(backgroundColor:pageBg,
+      appBar:AppBar(backgroundColor:pageBg,surfaceTintColor:Colors.transparent,centerTitle:true,leading:IconButton(onPressed:()=>Navigator.pop(c),icon:Icon(Icons.arrow_back_ios_new,color:accent,size:19)),title:Text('选择创作模板',style:TextStyle(color:heading,fontSize:18,fontWeight:FontWeight.w500)),actions:[IconButton(onPressed:()=>Navigator.pop(c),icon:Icon(Icons.close,color:muted,size:20))]),
+      body:SafeArea(child:ListView(padding:const EdgeInsets.fromLTRB(20,10,20,20),children:[
+        for(final item in templates)Padding(padding:const EdgeInsets.only(bottom:9),child:Material(color:Colors.white,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(17),side:BorderSide(color:item['id']==templateId?accent:Colors.transparent,width:1)),child:InkWell(borderRadius:BorderRadius.circular(17),onTap:()=>Navigator.pop(c,item['id'].toString()),child:Padding(padding:const EdgeInsets.all(12),child:Row(children:[
+          templateIcon(item),const SizedBox(width:10),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(templateName(item),style:TextStyle(color:heading,fontSize:16,fontWeight:FontWeight.w500)),const SizedBox(height:5),Text(item['scene'].toString(),maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(color:subtle,fontSize:12))])),const SizedBox(width:8),Icon(item['id']==templateId?Icons.check_circle:Icons.chevron_right,color:item['id']==templateId?accent:subtle,size:20)
+        ])))))
+      ])))));
+    if(value!=null&&mounted){setState((){templateId=value;composedId='';chineseDescription='';});scheduleDraft();}
   }
   Future<bool> prepareComposition()async{
     final t=selectedTemplate;
@@ -452,7 +469,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     try{
       final result=await composeFor(t,topic);
       if(!mounted)return false;
-      setState((){prompt.text=result['caption'].toString();composedTopic=topic;composedId=t['id'].toString();templateNotice=result['notice'].toString();});
+      setState((){prompt.text=result['caption'].toString();composedTopic=topic;composedId=t['id'].toString();chineseDescription=templateDescription(t,topic,result);});
       await saveDraft();return true;
     }catch(e){notify('无法完善创作描述：$e');return false;}
     finally{if(mounted)setState(()=>preparingTemplate=false);}
@@ -760,7 +777,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     final parts=<String>[];
     if(d is Map){
       final st=(d['template_name']??d['style']??'').toString();
-      if(st.isNotEmpty)parts.add(st=='自动'?'自动风格':st);
+      if(st.isNotEmpty)parts.add(st=='自动'?'自动风格':displayStyle(st));
       parts.add(d['instrumental']==true?'纯音乐':(d['voice']??'自动').toString());
     }else if(p is Map){
       final v=(p['voice']??'').toString();
@@ -1441,7 +1458,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Future<void> editTemplatePrompt()async{
     if(taskActive||!templateMode||prompt.text.trim().isEmpty)return;
     final originalId=templateId, originalTopic=themeTopic.text.trim();
-    var value=prompt.text;
+    var value=chineseDescription.isNotEmpty?chineseDescription:templateDescription(selectedTemplate??{'name':'音乐','tags':[]},originalTopic,{});
+    final before=value;
     final saved=await Navigator.push<String>(context,MaterialPageRoute(builder:(ctx)=>Scaffold(
       backgroundColor:pageBg,
       appBar:AppBar(backgroundColor:pageBg,surfaceTintColor:Colors.transparent,
@@ -1456,7 +1474,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       ]))))));
     if(!mounted||saved==null||taskActive||!templateMode||templateId!=originalId||themeTopic.text.trim()!=originalTopic)return;
     if(saved.trim().isEmpty){notify('音乐描述不能为空');return;}
-    setState(()=>prompt.text=saved);
+    if(saved.trim()==before.trim())return;
+    setState((){chineseDescription=saved.trim();prompt.text=prompt.text.split('\nUser music direction:').first+'\nUser music direction: '+chineseDescription;});
     await saveDraft();
   }
   Widget templatePromptPreview()=>AnimatedBuilder(
@@ -1466,7 +1485,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         customLabel('音乐描述',trailing:Text(current?'模板已填充':'待智能完善',style:TextStyle(color:subtle,fontSize:12))),
         customCard(Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
           Padding(padding:const EdgeInsets.only(top:8,bottom:3),child:Text(
-            current?prompt.text.trim():'根据创作主题和模板生成音乐描述……',
+            current?(chineseDescription.isNotEmpty?chineseDescription:templateDescription(selectedTemplate??{'name':'音乐','tags':[]},themeTopic.text.trim(),{})):'根据创作主题和模板生成音乐描述……',
             maxLines:3,overflow:TextOverflow.ellipsis,
             style:TextStyle(fontSize:14,height:1.5,color:current?ink:subtle))),
           Align(alignment:Alignment.centerRight,child:customInlineAction(
@@ -1494,8 +1513,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         customLabel('创作模板',trailing:templates.isEmpty?customInlineAction('刷新',loadingTemplates||taskActive?null:refreshTemplates,icon:Icons.refresh):null),
         customCard(InkWell(borderRadius:BorderRadius.circular(12),onTap:taskActive?null:selectTemplate,
           child:Padding(padding:const EdgeInsets.symmetric(vertical:7),child:Row(children:[
-            Container(width:44,height:44,decoration:BoxDecoration(color:tint,borderRadius:BorderRadius.circular(12)),
-              alignment:Alignment.center,child:_MuseHomeIcon(icon:Icons.music_note_outlined,color:accent,size:22)),
+            if(selectedTemplate!=null)templateIcon(selectedTemplate!)else musicBadge(),
             const SizedBox(width:10),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
               Text(templateTitle,style:TextStyle(color:heading,fontSize:16,fontWeight:FontWeight.w500)),
               const SizedBox(height:4),
@@ -1510,7 +1528,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           Align(alignment:Alignment.centerRight,child:customInlineAction(preparingTemplate?'正在完善…':'智能完善',taskActive?null:()=>draftLyricAction(composeFirst:true),icon:Icons.auto_fix_high_outlined))
         ])),
         const SizedBox(height:14),templatePromptPreview(),
-        if(templateNotice.isNotEmpty)Padding(padding:const EdgeInsets.only(top:4),child:Text('模板骨架不会直接作为成品歌词提交。',style:TextStyle(color:subtle,fontSize:11))),
+
       ]else...[
         customLabel('音乐描述'),
         customField(prompt,'描述你的主题、故事或此刻的心情……',lines:3,limit:500),
@@ -1699,19 +1717,26 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Widget versionPlay(Map<String,dynamic> w)=>StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,s)=>IconButton(
     padding:EdgeInsets.zero,constraints:const BoxConstraints(minWidth:40,minHeight:44),onPressed:()=>play(w),
     icon:Icon(playing==w['file']&&s.data?.playing==true&&s.data?.processingState!=ProcessingState.completed?Icons.pause_circle:Icons.play_circle,color:accent,size:24)));
-  Widget workMenu(Map<String,dynamic> w,{bool inDetail=false,ValueChanged<String>? onAction})=>Builder(builder:(anchor)=>PopupMenuButton<String>(
-    padding:EdgeInsets.zero,icon:Icon(Icons.more_vert,color:subtle,size:20),onSelected:(a){
-      if(onAction!=null){onAction(a);return;}
-      if(a=='versions'){unawaited(workDetails(w));}else{unawaited(action(a,w,anchor));}
-    },itemBuilder:(c)=>[
-      if(!inDetail)const PopupMenuItem(value:'versions',child:Text('作品详情')),
-      const PopupMenuItem(value:'detail',child:Text('播放与歌词')),const PopupMenuItem(value:'recreate',child:Text('再次创作')),const PopupMenuItem(value:'share_video',child:Text('分享作品')),const PopupMenuItem(value:'export',child:Text('导出作品')),const PopupMenuItem(value:'author',child:Text('修改署名')),const PopupMenuItem(value:'cover',child:Text('更换封面')),const PopupMenuItem(value:'lyrics',child:Text('导出歌词')),const PopupMenuItem(value:'rename',child:Text('重命名')),const PopupMenuItem(value:'delete',child:Text('删除作品'))
-    ]));
+  Widget workMenu(Map<String,dynamic> w,{bool inDetail=false,ValueChanged<String>? onAction})=>Builder(builder:(anchor)=>IconButton(
+    tooltip:'作品操作',padding:EdgeInsets.zero,icon:Icon(Icons.more_vert,color:subtle,size:20),onPressed:()async{
+      final selected=await showModalBottomSheet<String>(context:anchor,isScrollControlled:true,backgroundColor:pageBg,showDragHandle:true,shape:const RoundedRectangleBorder(borderRadius:BorderRadius.vertical(top:Radius.circular(24))),builder:(c)=>SafeArea(child:ListView(shrinkWrap:true,padding:const EdgeInsets.fromLTRB(20,0,20,18),children:[
+        Text('作品操作',textAlign:TextAlign.center,style:TextStyle(color:heading,fontSize:18,fontWeight:FontWeight.w500)),const SizedBox(height:10),
+        customCard(Column(children:[
+          for(final item in [if(!inDetail)('versions','作品详情',Icons.library_music_outlined),('detail','播放与歌词',Icons.play_circle_outline),('recreate','再次创作',Icons.refresh),('share_video','分享作品',Icons.share_outlined),('export','导出作品',Icons.download_outlined),('author','修改署名',Icons.person_outline),('cover','更换封面',Icons.image_outlined),('lyrics','导出歌词',Icons.description_outlined),('rename','重命名',Icons.edit_outlined)])
+            InkWell(onTap:()=>Navigator.pop(c,item.$1),child:Padding(padding:const EdgeInsets.symmetric(vertical:10),child:Row(children:[Icon(item.$3,color:accent,size:20),const SizedBox(width:12),Expanded(child:Text(item.$2,style:TextStyle(color:heading,fontSize:15)))])))
+        ])),const SizedBox(height:9),
+        customCard(InkWell(onTap:()=>Navigator.pop(c,'delete'),child:Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Row(children:[const Icon(Icons.delete_outline,color:Color(0xffb65e72),size:20),const SizedBox(width:12),const Text('删除作品',style:TextStyle(color:Color(0xffb65e72),fontSize:15))])))),
+        TextButton(onPressed:()=>Navigator.pop(c),child:const Text('取消'))
+      ])));
+      if(selected==null||!mounted)return;
+      if(onAction!=null){onAction(selected);return;}
+      if(selected=='versions'){unawaited(workDetails(w));}else{unawaited(action(selected,w,context));}
+    }));
   String workStyleLabel(Map<String,dynamic> w){
     final d=w['draft'];
     if(d is! Map)return '原始版本';
     final v=(d['template_name']??d['style']??'自动').toString();
-    return v=='自动'?'自由风格':v=='自定义'?(d['custom']??v).toString():v;
+    return v=='自动'?'自由风格':v=='自定义'?(d['custom']??v).toString():displayStyle(v);
   }
   Future<void> workDetails(Map<String,dynamic> w)async{
     String? selected;var chosen=w;
