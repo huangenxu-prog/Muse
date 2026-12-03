@@ -48,6 +48,23 @@ jobs:
           flutter pub add --dev flutter_launcher_icons:0.14.4
           printf '%s\n' 'flutter_launcher_icons:' '  android: false' '  ios: true' '  image_path: "MUSE-icon.png"' '  remove_alpha_ios: true' > flutter_launcher_icons.yaml
           dart run flutter_launcher_icons
+      - name: Prepare actual typography for visual acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          FONT="$(find /System/Library/Fonts /Library/Fonts -type f -iname '*PingFang*.ttc' -print -quit 2>/dev/null || true)"
+          if [ -z "$FONT" ]; then
+            FONT="$RUNNER_TEMP/MuseRender-Regular.otf"
+            curl --fail --location --retry 3 --silent --show-error https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf -o "$FONT"
+          fi
+          SDK="${FLUTTER_ROOT:-$(dirname "$(dirname "$(command -v flutter)")")}"
+          ICON="$SDK/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf"
+          if [ ! -s "$ICON" ]; then
+            ICON="$(find "$SDK" -type f -name MaterialIcons-Regular.otf -print -quit)"
+          fi
+          test -s "$FONT"
+          test -s "$ICON"
+          printf 'MUSE_RENDER_FONT=%s\nMUSE_RENDER_ICONS=%s\n' "$FONT" "$ICON" >> "$GITHUB_ENV"
       - name: Analyze and test
         working-directory: ${{ runner.temp }}/muse
         run: |
