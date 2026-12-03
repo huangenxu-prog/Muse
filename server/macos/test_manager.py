@@ -33,13 +33,13 @@ class ManagerTests(unittest.TestCase):
             self.assertFalse(result["managed"])
     def test_tls_probe_checks_bad_key_and_admin(self):
         from unittest.mock import MagicMock
-        with patch.object(m,"read_key",return_value=(Path("key"),"test")),patch.object(m.ssl,"SSLContext"),patch.object(m,"LocalTLS") as tls:
+        with patch.object(m,"read_key",return_value=(Path("key"),"test")),patch.object(m.ssl,"SSLContext"),patch.object(m,"admin_key",return_value="admin-test"),patch.object(m,"LocalTLS") as tls:
             c=tls.return_value
-            answers=[(200,b'{"data":{"gateway":true}}'),(401,b""),(401,b""),(403,b"")]
+            answers=[(200,b'{"data":{"gateway":true,"status":"ok"}}'),(401,b""),(401,b""),(403,b"")]
             responses=[]
             for code,body in answers:
                 response=MagicMock(status=code);response.read.return_value=body;responses.append(response)
             c.getresponse.side_effect=responses
-            self.assertIn("验证通过",m.tls_check({"key":"key","cert":"root.crt"})["message"])
+            self.assertIn("验证通过",m.tls_check({"key":"key","cert":"root.crt","root":"."})["message"])
 
 if __name__=="__main__":unittest.main()

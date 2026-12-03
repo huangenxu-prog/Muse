@@ -123,7 +123,7 @@ struct Settings: Codable {
         else { note = "暂无日志" }
     }
 }
-struct Dashboard: View {
+@MainActor struct Dashboard: View {
     @StateObject private var vm = Controller()
     @State private var tab = 0
     @State private var confirm: String?
@@ -177,7 +177,7 @@ struct Dashboard: View {
                     row("音乐模型",vm.status.musicReady == true ? "已加载" : "按需加载 / 未就绪")
                     row("歌词模型",vm.status.lyricsReady == true ? "已加载" : vm.status.lyricsConfigured == true ? "按需加载" : "未确认配置")
                     row("登录自动启动",vm.status.autoStart == true ? "已启用" : "未由本管理器启用")
-                    row("任务", "执行 \(vm.status.jobs?["running"] ?? 0)  ·  排队 \(vm.status.jobs?["queued"] ?? 0)")
+                    row("任务", vm.status.jobs == nil ? "未确认" : "执行 \(vm.status.jobs?["running"] ?? 0)  ·  排队 \(vm.status.jobs?["queued"] ?? 0)")
                     if vm.status.adminUnavailable == true { Text("管理员状态不可读，任务数量未确认").foregroundStyle(.secondary) }
                 }.padding(8)
             }
@@ -249,6 +249,6 @@ struct Dashboard: View {
         }
     }
 }
-@main struct MUSEServerApp: App {
+@main @MainActor struct MUSEServerApp: App {
     var body: some Scene {WindowGroup("MUSE Server"){Dashboard()}.defaultSize(width:720,height:600)}
 }

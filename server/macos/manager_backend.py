@@ -24,6 +24,7 @@ DOMAIN=f"gui/{os.getuid()}"
 TARGET=DOMAIN+"/"+LABEL
 HERE=Path(__file__).resolve().parent
 FILES=("launch_muse_macos.py","muse_gateway.py","start_muse.py","lyrics_worker.py")
+SOURCE=HERE if (HERE/FILES[0]).is_file() else HERE.parent
 OPENER=urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 def runctl(*args):
@@ -102,17 +103,17 @@ def validate(c):
 def stage():
     digest=hashlib.sha256()
     for f in FILES:
-        digest.update((HERE/f).read_bytes())
+        digest.update((SOURCE/f).read_bytes())
     release=SUPPORT/"releases"/digest.hexdigest()[:16]
     release.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
     if release.exists():
-        if any(not (release/f).is_file() or (release/f).read_bytes()!=(HERE/f).read_bytes() for f in FILES):
+        if any(not (release/f).is_file() or (release/f).read_bytes()!=(SOURCE/f).read_bytes() for f in FILES):
             raise RuntimeError("已安装的网关文件不一致，请检查目录")
         return release
     with tempfile.TemporaryDirectory(dir=release.parent) as temp:
         p=Path(temp)/"payload"; p.mkdir(mode=0o700)
         for f in FILES:
-            shutil.copyfile(HERE/f,p/f)
+            shutil.copyfile(SOURCE/f,p/f)
             (p/f).chmod(0o600)
         p.rename(release)
     return release
@@ -230,11 +231,11 @@ def tls_check(c):
             return res.status,res.read(65536)
         finally:conn.close()
     code,body=request("/health",key)
-    if code!=200 or json.loads(body).get("data",{}).get("gateway") is not True:
+    if code!=200 or json.loads(body).get("data",{}).get("gateway") is not True or json.loads(body).get("data",{}).get("status")!="ok":
         raise RuntimeError("HTTPS 已建立，但 MUSE 健康接口未通过")
     if request("/health",None)[0]!=401 or request("/health","invalid-test-key")[0]!=401:
         raise RuntimeError("鉴权失败：无密钥或错误密钥未返回 401")
-    if request("/v1/muse/config",key)[0] not in (401,403,404):
+    if request("/v1/muse/config",admin_key(resolve(c["root"])))[0] not in (401,403,404):
         raise RuntimeError("管理员接口未被拒绝，请检查 Caddy")
     return {"message":"内网直连 Caddy：证书、正确密钥、错误密钥及管理员接口拒绝验证通过。公网仍需手机5G验收。"}
 
