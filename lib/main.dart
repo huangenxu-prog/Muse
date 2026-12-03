@@ -271,7 +271,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         if(pending!=null)unawaited(resumePending());
         WidgetsBinding.instance.addPostFrameCallback((_){unawaited(presentCompletion());unawaited(presentLyricCompletion());});
       }
-    } catch (e) { if (mounted) { setState(() => ready = true); notify('读取设置失败：$e'); } }
+    } catch (e) { if (mounted) { setState(() => ready = true); notify(friendlyCreationError(e,fallback:'暂时无法读取设置，请重试。')); } }
   }
   @override void didChangeAppLifecycleState(AppLifecycleState state){
     if(state==AppLifecycleState.resumed){unawaited(presentCompletion());unawaited(presentLyricCompletion());if(showingSettings)unawaited(refreshConnection());}
@@ -285,7 +285,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     connectionTimer?.cancel();connectionTimer=Timer.periodic(const Duration(seconds:20),(_){if(mounted&&showingSettings&&appForeground&&(lastCheckedSignature==null||lastCheckedSignature==connectionSignature))unawaited(refreshConnection());});
   }
   void closeSettings(){connectionTimer?.cancel();if(mounted)setState(()=>showingSettings=false);}
-  void connectionEdited(String _){if(mounted)setState((){connectionState='unknown';connectedRoute='';connection='配置已修改，尚未检测';});}
+  void connectionEdited(String _){if(mounted)setState((){connectionState='unknown';connectedRoute='';connection='连接地址已修改，请重新连接';});}
   void notify(String text) {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
@@ -293,7 +293,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if(!mounted)return;
     final messenger=ScaffoldMessenger.of(context);
     messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(SnackBar(content:const Text('当前已有创作任务，请完成或取消后再开始新的创作。'),duration:const Duration(seconds:4),action:currentJob==null?null:SnackBarAction(label:'查看进度',onPressed:()=>unawaited(showTask()))));
+    messenger.showSnackBar(SnackBar(content:const Text('还有一首作品正在创作中，请完成或取消后再开始。'),duration:const Duration(seconds:4),action:currentJob==null?null:SnackBarAction(label:'查看进度',onPressed:()=>unawaited(showTask()))));
   }
   Future<void> persist() async {
     if (!await (prefs ?? await SharedPreferences.getInstance()).setString('works', jsonEncode(works))) { throw Exception('无法保存作品记录'); }
@@ -304,7 +304,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   }
   AceApi api({void Function(String)? onRoute})=>AceApi(serverAddress,key:token.text.trim(),lanHost:localTlsHost,onRoute:onRoute);
   AceApi jobApi(Map<String,dynamic> job){
-    if(isLegacyWindowsJob(job))throw const FormatException('旧 Windows 服务器任务未迁移，请清除失效记录后重新创作');
+    if(isLegacyWindowsJob(job))throw const FormatException('旧 Windows 服务器任务未迁移，请移除创作记录后重新创作');
     var endpoint=job['server'].toString();
     var host=job['lan_host']?.toString();
     // Migrate older pending records only for the explicitly known same MUSE server.
@@ -324,28 +324,28 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   }
   Future<void> refreshConnection({bool save=false})async{
     if(!mounted||checking||probing)return;
-    if(!connectionConfigured){setState((){connectionState='unknown';connection='未配置服务器';connectedRoute='';});return;}
+    if(!connectionConfigured){setState((){connectionState='unknown';connection='尚未设置创作服务';connectedRoute='';});return;}
     final signature=connectionSignature;
     setState((){probing=true;checking=save;connectionState='checking';connection='正在检测连接…';});
     AceApi? a;
     String route='';
     try{
       final local=address.text.trim(),remote=remoteAddress.text.trim();
-      if(local.isNotEmpty){final u=Uri.parse(local);if(u.scheme!='http'||!isPrivateHost(u.host)||u.userInfo.isNotEmpty||u.hasQuery||u.hasFragment||(u.path.isNotEmpty&&u.path!='/'))throw const FormatException('内网地址应为私有 IPv4 HTTP 地址');}
-      if(remote.isNotEmpty&&Uri.parse(remote).scheme!='https')throw const FormatException('外网地址必须使用 HTTPS');
+      if(local.isNotEmpty){final u=Uri.parse(local);if(u.scheme!='http'||!isPrivateHost(u.host)||u.userInfo.isNotEmpty||u.hasQuery||u.hasFragment||(u.path.isNotEmpty&&u.path!='/'))throw const FormatException('内网地址格式不正确，请填写电脑端的局域网地址');}
+      if(remote.isNotEmpty&&Uri.parse(remote).scheme!='https')throw const FormatException('外网地址请使用 https:// 开头的安全连接');
       a=api(onRoute:(v)=>route=v);
       final info=await a.engineHealth();
-      if(info['gateway']!=true||info['status']!='ok')throw const FormatException('不是可用的 MUSE 服务');
+      if(info['gateway']!=true||info['status']!='ok')throw const FormatException('未找到可用的 MUSE 创作服务');
       if(!mounted||signature!=connectionSignature)return;
       if(save){await saveConnection();unawaited(refreshTemplates());}
       if(!mounted||signature!=connectionSignature)return;
       setState((){
         lastCheckedSignature=signature;connectionState='connected';
         connectedRoute=route=='lan'?'内网 HTTPS':route=='public'?'外网 HTTPS':remote.isNotEmpty?'HTTPS':'内网 HTTP';
-        connection=save?'连接成功，设置已保存':'服务连接正常';
+        connection=save?'连接成功，设置已保存':'创作服务已连接';
       });
     }catch(e){
-      if(mounted&&signature==connectionSignature)setState((){lastCheckedSignature=signature;connectionState='error';connectedRoute='';connection='连接失败：$e';});
+      if(mounted&&signature==connectionSignature)setState((){lastCheckedSignature=signature;connectionState='error';connectedRoute='';connection=friendlyCreationError(e,fallback:'连接失败，请检查地址和密钥。');});
     }finally{a?.close();if(mounted)setState((){checking=false;probing=false;});}
   }
   Future<void> check()async{
@@ -443,7 +443,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     try{
       final cached=prefs?.getString(cache);
       if(cached!=null&&mounted&&serverAddress==endpoint){
-        try{final rows=templateRows(Map<String,dynamic>.from(jsonDecode(cached) as Map));setState((){templates=rows;templateStatus='使用上次缓存';templateId??=rows.firstOrNull?['id']?.toString();});}catch(_){}
+        try{final rows=templateRows(Map<String,dynamic>.from(jsonDecode(cached) as Map));setState((){templates=rows;templateStatus='正在使用上次的模板';templateId??=rows.firstOrNull?['id']?.toString();});}catch(_){}
       }else if(mounted){setState(()=>templates=[]);}
       a=api();
       final data=await a.promptTemplates();
@@ -452,14 +452,14 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       await prefs?.setString(cache,jsonEncode(data));
       if(!mounted||serverAddress!=endpoint)return;
       setState((){templates=rows;templateStatus='';if(!rows.any((t)=>t['id']==templateId))templateId=rows.firstOrNull?['id']?.toString();});
-    }catch(e){if(mounted&&serverAddress==endpoint)setState(()=>templateStatus=templates.isEmpty?'模板暂不可用，点击刷新':'使用上次缓存 · '+e.toString());}
+    }catch(e){if(mounted&&serverAddress==endpoint)setState(()=>templateStatus=templates.isEmpty?'模板暂不可用，点击刷新':'正在使用上次的模板');}
     finally{a?.close();if(mounted)setState(()=>loadingTemplates=false);}
   }
   Future<Map<String,dynamic>> composeFor(PromptTemplate t,String topic)async{
     AceApi? a;
     try{a=api();return await a.compose(style:t['id'].toString(),topic:topic);}
     catch(e){if(e is AceRequestError&&[401,403,422].contains(e.code))rethrow;
-      if(mounted)setState(()=>templateStatus='使用上次缓存');
+      if(mounted)setState(()=>templateStatus='正在使用上次的模板');
       return composeCached(t,topic);}
     finally{a?.close();}
   }
@@ -514,7 +514,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       if(!mounted)return false;
       setState((){prompt.text=result['caption'].toString();composedTopic=topic;composedId=t['id'].toString();chineseDescription=templateDescription(t,topic,result);});
       await saveDraft();return true;
-    }catch(e){notify('无法完善创作描述：$e');return false;}
+    }catch(e){notify(friendlyCreationError(e,fallback:'暂时无法完善描述，请再试一次。'));return false;}
     finally{if(mounted)setState(()=>preparingTemplate=false);}
   }
   Future<void> draftLyricAction({bool composeFirst=false})async{
@@ -524,7 +524,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     final t=templateMode?selectedTemplate:null;
     final topic=templateMode?themeTopic.text.trim():prompt.text.trim();
     if(topic.isEmpty){notify('请先输入创作主题或音乐描述');return;}
-    if(lyrics.text.trim().isNotEmpty){final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('重新创作歌词？'),content:const Text('新歌词生成成功后才会替换原来的歌词。'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('取消')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('继续'))]));if(yes!=true||!mounted||taskActive)return;}
+    if(lyrics.text.trim().isNotEmpty){final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('重新创作歌词？'),content:const Text('新歌词写好后才会换下原来的歌词。'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('取消')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('继续'))]));if(yes!=true||!mounted||taskActive)return;}
     final st=t==null?resolvedStyle:templateLyricStyle(t,{'lyrics':t['lyrics']});
     await generateLyrics(draftRequest:{'prompt':shortText(topic,500),'style':shortText(st,500),'duration':duration,'voice':voice});
   }
@@ -575,11 +575,11 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
             const SizedBox(height:5),
             Text(((item['created']??'').toString().replaceFirst('T',' ').split('.').first)+' · '+(item['source']??'AI 写歌词').toString()+(item['retry_of']!=null?' · 再次创作':''),style:TextStyle(color:subtle,fontSize:11)),
             const SizedBox(height:6),
-            Text(historyPhase(item)=='succeeded'?(isNumberedPinyin((item['lyrics']??'').toString())?'旧记录未保存中文原文':(item['lyrics']??'').toString().replaceAll(RegExp(r'\[[^\]\n]+\]'),'').trim()):(item['message']??historyStatus(item)).toString(),maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(color:muted,fontSize:13)),
+            Text(historyPhase(item)=='succeeded'?(isNumberedPinyin((item['lyrics']??'').toString())?'这首旧歌词没有保存中文原文':lyricsForReading((item['lyrics']??'').toString())):(historyPhase(item)=='failed'?friendlyCreationError(item['message']??''):historyStatus(item)),maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(color:muted,fontSize:13)),
             const SizedBox(height:6),
             Row(children:[
               if(historyTerminal(item))...[
-                TextButton(onPressed:()=>Navigator.pop(c,(item,false)),child:Text(historyPhase(item)=='succeeded'&&(item['lyrics']??'').toString().trim().isNotEmpty?'查看歌词':'查看参数')),
+                TextButton(onPressed:()=>Navigator.pop(c,(item,false)),child:Text(historyPhase(item)=='succeeded'&&(item['lyrics']??'').toString().trim().isNotEmpty?'查看歌词':'查看创作内容')),
                 TextButton(onPressed:()=>Navigator.pop(c,(item,true)),child:const Text('再次创作')),
                 const Spacer(),
                 IconButton(tooltip:'删除记录',icon:const Icon(Icons.delete_outline,color:Color(0xffb65e72),size:19),onPressed:()async{
@@ -596,7 +596,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     final item=choice.$1,retry=choice.$2;
     if(taskActive){
       if(!retry&&historyPhase(item)=='succeeded'){
-        await showDialog<void>(context:context,builder:(c)=>AlertDialog(title:Text((item['title']??'歌词作品').toString()),content:SingleChildScrollView(child:SelectableText((item['lyrics']??'').toString())),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('关闭'))]));
+        await showDialog<void>(context:context,builder:(c)=>AlertDialog(title:Text((item['title']??'歌词作品').toString()),content:SingleChildScrollView(child:SelectableText(lyricsForReading((item['lyrics']??'').toString()))),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('关闭'))]));
       }else{notifyCreationBusy();}
       return;
     }
@@ -611,7 +611,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     await saveDraft();if(!mounted)return;
     if(retry){await generateLyrics(historyRetry:item);}
     else if(historyPhase(item)=='succeeded'&&lyricOutput.text.trim().isNotEmpty){await showLyricResult();}
-    else{notify(historyStatus(item)+'，已恢复创作参数');}
+    else{notify(historyStatus(item)+'，已找回上次的创作内容');}
   }
 
   Future<void> generateIdea() async {
@@ -623,7 +623,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     var caption=text;PromptTemplate? matched;
     if(templates.isNotEmpty){
       matched=matchTemplate(templates,text);
-      if(matched!=null){setState(()=>preparingTemplate=true);try{final result=await composeFor(matched,shortText(text,100));caption=result['caption'].toString()+(text.runes.length>100?' Additional theme context: '+text:'');}catch(e){notify('无法读取模板：$e');return;}finally{if(mounted)setState(()=>preparingTemplate=false);}}
+      if(matched!=null){setState(()=>preparingTemplate=true);try{final result=await composeFor(matched,shortText(text,100));caption=result['caption'].toString()+(text.runes.length>100?' Additional theme context: '+text:'');}catch(e){notify(friendlyCreationError(e,fallback:'暂时无法读取模板，请刷新重试。'));return;}finally{if(mounted)setState(()=>preparingTemplate=false);}}
     }
     if(!mounted||taskActive)return;
     final snapshot=<String,dynamic>{'name':'','author':author.text.trim(),'prompt':caption,'lyrics':'',
@@ -638,9 +638,9 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if(taskActive){notifyCreationBusy();return;}if(!ready)return;
     if(quick==null&&draftRequest==null&&lyricTopic.text.trim().isEmpty){notify('请输入创作主题');return;}
     if(quick==null&&draftRequest==null&&lyricStyle=='自定义'&&lyricCustom.text.trim().isEmpty){notify('请输入歌词风格');return;}
-    if(!connectionConfigured){openSettings();notify('请先设置服务器');return;}
+    if(!connectionConfigured){openSettings();notify('请先连接创作服务');return;}
     if(quick==null&&draftRequest==null&&historyRetry==null&&lyricOutput.text.trim().isNotEmpty){
-      final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('重新生成歌词？'),content:const Text('成功后替换当前歌词，失败时保留原文。'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('取消')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('重新生成'))]));
+      final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('重新生成歌词？'),content:const Text('新歌词写好后会显示新版本，原来的歌词仍在历史中。'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('取消')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('重新生成'))]));
       if(yes!=true||!mounted||taskActive)return;
     }
     setState((){busy=true;writingLyrics=true;status='正在创作歌词…';});
@@ -651,14 +651,14 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       final lyricBase=lt==null?(lyricStyle=='自定义'?lyricCustom.text.trim():lyricStyle=='自动'?'':lyricStyle):templateLyricStyle(lt,{'lyrics':lt['lyrics']});
       final payload=draftRequest??(historyRetry?['payload'] is Map?Map<String,dynamic>.from(historyRetry!['payload'] as Map):null)??<String,dynamic>{'prompt':shortText((quick?['description']??lyricTopic.text.trim()).toString(),500),'style':shortText(quick!=null?(quick['lyric_style']??'').toString():lyricBase+(lyricEmotion=='自动'?'':'；情绪：'+lyricEmotion),500),'duration':quick!=null?(quick['draft'] as Map)['duration']:lyricDuration,'voice':quick!=null?(quick['draft'] as Map)['voice']??'自动':'自动'};
       await saveConnection();
-      final job=<String,dynamic>{'id':newRequestId(),'submitted':false,'server':serverAddress,'lan_host':localTlsHost,'server_generation':museServerGeneration,'kind':'lyrics','created':DateTime.now().toIso8601String(),'payload':payload,'description':payload['prompt'],'phase':'submitting','message':'正在提交任务…',if(quick!=null)'quick_music':quick,if(draftRequest!=null)'draft_lyrics':true,'lyric_style':lyricStyle,'lyric_emotion':lyricEmotion,'lyric_custom':lyricCustom.text,if(historyRetry!=null)'retry_of':historyId(historyRetry) else if(quick==null&&draftRequest==null&&lyricRecordId.isNotEmpty&&lyricHistory.any((v)=>historyId(v)==lyricRecordId&&v['topic']==lyricTopic.text.trim()))'retry_of':lyricRecordId};
+      final job=<String,dynamic>{'id':newRequestId(),'submitted':false,'server':serverAddress,'lan_host':localTlsHost,'server_generation':museServerGeneration,'kind':'lyrics','created':DateTime.now().toIso8601String(),'payload':payload,'description':payload['prompt'],'phase':'submitting','message':'正在准备创作…',if(quick!=null)'quick_music':quick,if(draftRequest!=null)'draft_lyrics':true,'lyric_style':lyricStyle,'lyric_emotion':lyricEmotion,'lyric_custom':lyricCustom.text,if(historyRetry!=null)'retry_of':historyId(historyRetry) else if(quick==null&&draftRequest==null&&lyricRecordId.isNotEmpty&&lyricHistory.any((v)=>historyId(v)==lyricRecordId&&v['topic']==lyricTopic.text.trim()))'retry_of':lyricRecordId};
       await savePending(job);
       if(mounted){setState((){});unawaited(showTask(job));}
       await submitIntent(a,job);
       if(mounted)await collect(a,job);
     }catch(e){
-      if(e is AceRequestError&&[401,403,409,422,429].contains(e.code)&&pending?['submitted']==false){final job=pending;if(job!=null)await finishJob(job,'failed','歌词生成失败：$e');}
-      if(mounted){setState(()=>status=pending==null?'歌词生成失败：$e':'任务已保留，可继续获取：$e');if(pending!=null)updateJob(pending!,status,phase:'retry');}
+      if(e is AceRequestError&&[401,403,409,422,429].contains(e.code)&&pending?['submitted']==false){final job=pending;if(job!=null)await finishJob(job,'failed',friendlyCreationError(e,fallback:'这次歌词没有写好，请再试一次。'));}
+      if(mounted){setState(()=>status=pending==null?friendlyCreationError(e,fallback:'这次歌词没有写好，请再试一次。'):'创作记录已保留，请重新连接查看进度。');if(pending!=null)updateJob(pending!,status,phase:'retry');}
       if(mounted&&pending==null&&!taskViewOpen)notify(status);
     }finally{a?.close();if(mounted)setState((){busy=false;writingLyrics=false;});}
   }
@@ -667,7 +667,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if(value.isEmpty)return;
     if(taskActive){notifyCreationBusy();return;}
     if((lyrics.text.trim().isNotEmpty&&lyrics.text.trim()!=value)||(prompt.text.trim().isNotEmpty&&prompt.text.trim()!=lyricTopic.text.trim())){
-      final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('为这首歌词谱曲？'),content:const Text('将继承歌词主题和时长，更新当前创作草稿；已保存的作品不受影响。'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('取消')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('替换'))]));
+      final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('为这首歌词谱曲？'),content:const Text('将带上这首歌词继续谱曲，当前草稿会被替换，已保存的作品不受影响。'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('取消')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('替换'))]));
       if(yes!=true||!mounted)return;
     }
     FocusManager.instance.primaryFocus?.unfocus();
@@ -688,7 +688,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if(taskActive){notifyCreationBusy();return;}if(!ready)return;
     if (prompt.text.trim().isEmpty) { notify('请输入音乐描述'); return; }
     if (!instrumental && lyrics.text.trim().isEmpty) { notify('请输入或粘贴歌词，纯音乐请开启纯音乐开关'); return; }
-    if (!connectionConfigured) { openSettings(); notify('请先设置服务器'); return; }
+    if (!connectionConfigured) { openSettings(); notify('请先连接创作服务'); return; }
     if (!templateMode && selectedStyles.contains('自定义') && custom.text.trim().isEmpty) { notify('请输入自定义风格'); return; }
     setState(()=>submittingMusic=true);
     try {
@@ -697,14 +697,14 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         voice:{'自动':'自动','男声':'male vocals','女声':'female vocals','男女合唱':'male and female duet'}[voice]!,style:templateMode?'':resolvedStyle);
       final job=<String,dynamic>{'id':newRequestId(),'submitted':false,'server':serverAddress,'lan_host':localTlsHost,'server_generation':museServerGeneration,'kind':'music',
         'created':DateTime.now().toIso8601String(),'description':description,'name':songName.text.trim().isEmpty?(templateMode?themeTopic.text.trim():description).characters.take(20).toString():songName.text.trim(),
-        'author':author.text.trim(),'payload':payload,'draft':draft(),'group_id':creationGroup??newRequestId(),'phase':'submitting','message':'正在提交任务…'};
+        'author':author.text.trim(),'payload':payload,'draft':draft(),'group_id':creationGroup??newRequestId(),'phase':'submitting','message':'正在准备创作…'};
       await saveConnection();
       await savePending(job);
       if(!mounted)return;
       setState((){});
       unawaited(monitorMusic(job));
       unawaited(showTask(job));
-    }catch(e){notify('无法保存创作任务：$e');}
+    }catch(e){notify(friendlyCreationError(e,fallback:'暂时无法保存创作，请再试一次。'));}
     finally{if(mounted)setState(()=>submittingMusic=false);}
   }
   Future<void> monitorMusic(Map<String,dynamic> job)async{
@@ -717,8 +717,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       await collect(a,job);
     }catch(e){
       if(!isTerminal(job)){
-        if(e is AceRequestError&&[401,403,409,422,429].contains(e.code)&&job['submitted']==false){await finishJob(job,'failed','生成失败：$e');}
-        else updateJob(job,'任务已保留，可继续获取：$e',phase:'retry');
+        if(e is AceRequestError&&[401,403,409,422,429].contains(e.code)&&job['submitted']==false){await finishJob(job,'failed',friendlyCreationError(e));}
+        else updateJob(job,'创作记录已保留，请重新连接查看进度。',phase:'retry');
       }
       try{await saveMusicJobs();}catch(_){}
     }finally{a?.close();monitoring.remove(job);if(mounted)setState((){});}
@@ -726,7 +726,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Future<void> resumePending() async {
     final job = pending;
     if (!mounted || busy || job == null) return;
-    setState(() { busy = true; writingLyrics=job['kind']=='lyrics'; status = '正在恢复创作任务…'; });
+    setState(() { busy = true; writingLyrics=job['kind']=='lyrics'; status = '正在找回创作进度…'; });
     AceApi? a;
     try {
       final handoff=job['quick_music'];
@@ -742,13 +742,13 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       await submitIntent(a,job);
       await collect(a,job);
     } catch(e) {
-      if(e is AceRequestError&&[401,403,409,422,429].contains(e.code)&&job['submitted']==false)await finishJob(job,'failed','歌词生成失败：$e');
-      if (mounted) setState(() => status = pending == null ? '生成失败：$e' : '任务已保留，可继续获取：$e');
+      if(e is AceRequestError&&[401,403,409,422,429].contains(e.code)&&job['submitted']==false)await finishJob(job,'failed',friendlyCreationError(e,fallback:'这次歌词没有写好，请再试一次。'));
+      if (mounted) setState(() => status = pending == null ? friendlyCreationError(e) : '创作记录已保留，请重新连接查看进度。');
     } finally { a?.close(); if(mounted) setState(() {busy = false;writingLyrics=false;}); }
   }
   Future<void> clearPending() async {
     final p = prefs ?? await SharedPreferences.getInstance();
-    if (!await p.remove('pending_task')) throw Exception('无法清除本地任务记录');
+    if (!await p.remove('pending_task')) throw Exception('无法移除创作记录');
     pending = null;
   }
   Future<void> collect(AceApi a, Map<String,dynamic> job) async {
@@ -756,7 +756,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     final description = job['description'] as String;
     final payload = Map<String,dynamic>.from(job['payload'] as Map);
     final isLyrics=job['kind']=='lyrics';
-    updateJob(job,isLyrics?'正在排队或生成歌词…':'正在排队或生成音乐…',phase:'running');
+    updateJob(job,isLyrics?'正在准备写歌词…':'正在准备音乐…',phase:'running');
     List<Map<String,dynamic>>? result;
     final deadline = DateTime.now().add(const Duration(minutes: 45));
     int failures = 0;
@@ -766,12 +766,12 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         if(!mounted||isTerminal(job))return;
         failures = 0;
         if (result != null) break;
-        if(mounted)updateJob(job,a.taskState=='cancelling'?'正在停止服务器任务…':a.taskState=='queued'?'排队中 · 前方 ${a.ahead} 个任务':isLyrics?'正在生成歌词…':'正在生成音乐…',phase:a.taskState=='queued'?'queued':a.taskState=='cancelling'?'cancelling':'running');
+        if(mounted)updateJob(job,a.taskState=='cancelling'?'正在取消创作…':a.taskState=='queued'?'排队中 · 前方 ${a.ahead} 个任务':isLyrics?'正在生成歌词…':'正在生成音乐…',phase:a.taskState=='queued'?'queued':a.taskState=='cancelling'?'cancelling':'running');
       } on AceTaskCancelled {
         await finishJob(job,'cancelled','任务已取消');
         return;
       } on AceTaskFailed catch(e) {
-        await finishJob(job,'failed','生成失败：$e');
+        await finishJob(job,'failed',friendlyCreationError(e));
         return;
       } catch(e) {
         failures++;
@@ -781,11 +781,11 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       await Future<void>.delayed(Duration(seconds:failures == 0 ? 3 : 8));
     }
     if (!mounted||isTerminal(job)) return;
-    if (result == null) throw Exception('等待时间较长，请继续获取原任务');
+    if (result == null) throw Exception('等待时间有点长，请重新连接查看进度');
     if(isLyrics){
       String value;
       try{value=readableLyrics(result.firstOrNull??<String,dynamic>{});}
-      on FormatException catch(e){await finishJob(job,'failed',e.message);return;}
+      on FormatException catch(e){await finishJob(job,'failed',friendlyCreationError(e));return;}
       job['history_lyrics']=value;upsertLyricAttempt(job);await persistLyricHistory();
       if(job['quick_music'] is Map){
         final seed=job['quick_music'] as Map;
@@ -856,7 +856,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           Container(width:64,height:64,decoration:BoxDecoration(color:tint,shape:BoxShape.circle),child:Icon(Icons.check_circle_outline,color:accent,size:38)),
           const SizedBox(height:18),Text('歌词创作完成',textAlign:TextAlign.center,style:TextStyle(color:heading,fontSize:23,fontWeight:FontWeight.w600)),
           const SizedBox(height:10),Text((record['title']??'我的歌词').toString(),maxLines:2,overflow:TextOverflow.ellipsis,textAlign:TextAlign.center,style:TextStyle(color:muted,fontSize:16)),
-          const SizedBox(height:8),Text(isDraft?'歌词已填入创作页面，并保存至历史。':'你的歌词已自动保存，可以查看或继续创作。',textAlign:TextAlign.center,style:TextStyle(color:subtle,fontSize:13)),
+          const SizedBox(height:8),Text(isDraft?'歌词已写好，并为你保存。':'心事已写成诗。歌词已为你保存。',textAlign:TextAlign.center,style:TextStyle(color:subtle,fontSize:13)),
           const SizedBox(height:24),musePrimary(isDraft?'返回创作':'查看歌词',Icons.arrow_forward,()=>Navigator.pop(c,true)),
           TextButton(onPressed:()=>Navigator.pop(c,false),child:Text('稍后查看',style:TextStyle(color:muted)))
         ]))
@@ -913,10 +913,10 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   }
   String creationPhaseLabel(Map<String,dynamic> job){
     switch(job['phase']){
-      case 'submitting':return '正在提交任务';
+      case 'submitting':return '正在准备创作';
       case 'queued':return '排队中';
       case 'saving':return '正在保存作品';
-      case 'retry':return '等待继续获取结果';
+      case 'retry':return '等待重新连接';
       case 'cancelling':return '正在取消';
       case 'failed':return '创作未完成';
       default:return job['kind']=='lyrics'?'正在生成歌词':'正在生成音乐';
@@ -1000,7 +1000,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           if(result!=null)displayedId=job['id'].toString();
           final retry=active&&(lyricJob?!busy:job['phase']=='retry'&&!monitoring.contains(job));
           final cancelBusy=lyricJob?cancelling:cancellingMusic.contains(job);
-          final message=lyricJob?(job['message']??status).toString():(job['message']??'正在提交任务…').toString();
+          final message=lyricJob?(job['message']??status).toString():(job['message']??'正在准备创作…').toString();
           return SingleChildScrollView(child:Padding(padding:const EdgeInsets.fromLTRB(20,4,20,20),child:AnimatedSwitcher(duration:const Duration(milliseconds:320),child:Column(
             key:ValueKey(active?'active':success?'success':'end'),mainAxisSize:MainAxisSize.min,children:[
             Row(children:[
@@ -1037,18 +1037,18 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                 if(seed is Map||lyricJob||job['lyrics_origin']=='generated')stageRow('歌词创作','为你的故事写下歌词',!lyricJob,lyricJob,phase:job['phase']?.toString()),
                 if(musicFlow)stageRow('音乐生成','旋律、编曲与演唱',job['phase']=='saving',!lyricJob&&job['phase']!='saving',phase:job['phase']?.toString()),
                 if(musicFlow)stageRow('保存作品','准备你的专属音乐',false,job['phase']=='saving',phase:job['phase']?.toString()),
-                if(['retry','queued','cancelling','submitting'].contains(job['phase']))Padding(padding:const EdgeInsets.symmetric(vertical:5),child:Text(message,maxLines:3,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:12,color:muted)))
+                if(['retry','queued','cancelling','submitting'].contains(job['phase']))Padding(padding:const EdgeInsets.symmetric(vertical:5),child:Text(job['phase']=='retry'?'连接暂时中断，请重新连接查看进度。':message,maxLines:3,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:12,color:muted)))
               ]),padding:const EdgeInsets.fromLTRB(15,10,15,10)),
               const SizedBox(height:15),
-              if(retry)SizedBox(width:double.infinity,child:OutlinedButton(onPressed:()=>lyricJob?resumePending():monitorMusic(job),child:const Text('继续获取结果'))),
+              if(retry)SizedBox(width:double.infinity,child:OutlinedButton(onPressed:()=>lyricJob?resumePending():monitorMusic(job),child:const Text('重新连接'))),
               SizedBox(width:double.infinity,height:52,child:FilledButton.icon(
                 style:FilledButton.styleFrom(backgroundColor:accent,foregroundColor:Colors.white,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),
                 onPressed:()=>Navigator.pop(ctx),icon:const Icon(Icons.headphones_outlined,size:19),label:const Text('后台创作',style:TextStyle(fontSize:16,fontWeight:FontWeight.w400)))),
               const SizedBox(height:9),
-              Text('无需停留在此页面，返回 App 后可查看创作结果。',textAlign:TextAlign.center,style:TextStyle(color:subtle,fontSize:12)),
+              Text('不必在这里等待，回来就能查看创作结果。',textAlign:TextAlign.center,style:TextStyle(color:subtle,fontSize:12)),
               const SizedBox(height:12),
               HoldToCancel(key:ValueKey(job['id']),enabled:!cancelBusy&&job['phase']!='saving'&&job['phase']!='cancelling'&&job['submitted']!=false,label:cancelBusy||job['phase']=='cancelling'?'正在取消…':'长按 3 秒取消创作',onCancel:(){if(lyricJob){if(pending==job)unawaited(cancelPending());}else{unawaited(cancelMusic(job));}}),
-              if(retry&&(job['submitted']==true||isLegacyWindowsJob(job)))TextButton(onPressed:()=>lyricJob?discardMissing():discardMusicRecord(job),child:const Text('清除失效记录'))
+              if(retry&&(job['submitted']==true||isLegacyWindowsJob(job)))TextButton(onPressed:()=>lyricJob?discardMissing():discardMusicRecord(job),child:const Text('移除创作记录'))
             ]else if(result!=null)...[
               Row(mainAxisAlignment:MainAxisAlignment.center,children:[Flexible(child:Text(result['name'].toString(),textAlign:TextAlign.center,style:TextStyle(fontSize:26,fontWeight:FontWeight.w600,color:heading))),IconButton(tooltip:'编辑歌名',onPressed:()=>action('rename',result,context),icon:Icon(Icons.edit_outlined,color:subtle,size:17))]),
               Row(mainAxisAlignment:MainAxisAlignment.center,children:[Flexible(child:Text(authorLabel(result),style:TextStyle(fontSize:15,color:muted))),IconButton(tooltip:'修改署名',onPressed:()=>editAuthor(result),icon:Icon(Icons.edit_outlined,color:subtle,size:15))]),
@@ -1074,7 +1074,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                 Row(children:[_MuseHomeIcon(icon:Icons.music_note_outlined,color:accent,size:20),const SizedBox(width:8),Expanded(child:Text(creationTitle(job),style:TextStyle(color:heading,fontSize:17,fontWeight:FontWeight.w500)))]),
                 if(creationSummary(job).isNotEmpty)...[const SizedBox(height:10),Text(creationSummary(job),style:TextStyle(color:muted,fontSize:14))],
                 const SizedBox(height:15),customDivider(),
-                InkWell(onTap:()=>showDialog<void>(context:ctx,builder:(c)=>AlertDialog(title:const Text('创作失败原因'),content:SingleChildScrollView(child:SelectableText(message)),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('关闭'))])),
+                InkWell(onTap:()=>showDialog<void>(context:ctx,builder:(c)=>AlertDialog(title:const Text('创作失败原因'),content:SingleChildScrollView(child:SelectableText(friendlyCreationError(message))),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('关闭'))])),
                   child:Padding(padding:const EdgeInsets.symmetric(vertical:13),child:Row(children:[
                     Icon(Icons.info_outline,color:muted,size:17),const SizedBox(width:8),Expanded(child:Text(lyricJob?'歌词创作失败':'音乐生成失败',style:TextStyle(color:muted,fontSize:14))),
                     Text('查看原因',style:TextStyle(color:subtle,fontSize:12)),Icon(Icons.chevron_right,color:subtle,size:18)
@@ -1083,9 +1083,9 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
               musePrimary('再试一次',Icons.refresh,(){failedJob=job;retryFailure=true;Navigator.pop(ctx);}),const SizedBox(height:12),
               SizedBox(width:double.infinity,height:54,child:TextButton(style:TextButton.styleFrom(backgroundColor:Colors.white,foregroundColor:accent,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),onPressed:(){failedJob=job;editFailure=true;Navigator.pop(ctx);},child:const Text('调整创作内容',style:TextStyle(fontSize:16)))),
               TextButton(onPressed:(){continueMusic=true;Navigator.pop(ctx);},child:const Text('返回首页')),
-              savedNote('你的创作参数已保留')
+              savedNote('你的灵感和创作内容都还在')
             ]else...[
-              if(!success)Text(message,textAlign:TextAlign.center,maxLines:5,overflow:TextOverflow.ellipsis,style:TextStyle(color:muted)),
+              if(!success)Text(job['phase']=='failed'?friendlyCreationError(message):message,textAlign:TextAlign.center,maxLines:5,overflow:TextOverflow.ellipsis,style:TextStyle(color:muted)),
               const SizedBox(height:16),
               SizedBox(width:double.infinity,child:FilledButton(onPressed:(){if(success&&lyricJob&&job['draft_lyrics']!=true)viewLyrics=true;Navigator.pop(ctx);},child:Text(success&&lyricJob?'查看歌词':'关闭')))
             ],
@@ -1118,7 +1118,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   }
   Future<void> cancelMusic(Map<String,dynamic> job)async{
     if(isTerminal(job)||cancellingMusic.contains(job))return;
-    if(job['submitted']==false){notify('提交尚未确认，请先继续获取任务');return;}
+    if(job['submitted']==false){notify('暂时无法确认创作状态，请先重新连接');return;}
     if(job['phase']=='saving'){notify('音乐已完成，正在保存作品');return;}
     if(!mounted||isTerminal(job)||job['phase']=='saving'||job['phase']=='cancelling'||!cancellingMusic.add(job))return;
     setState((){});AceApi? a;
@@ -1126,24 +1126,24 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       a=jobApi(job);
       final state=await a.cancel(job['id'] as String);
       if(!isTerminal(job)){
-        if(state=='cancelled')await finishJob(job,'cancelled','服务器已确认取消');
-        else if(state=='cancelling'){updateJob(job,'正在停止服务器任务…',phase:'cancelling');await saveMusicJobs();}
+        if(state=='cancelled')await finishJob(job,'cancelled','已取消创作');
+        else if(state=='cancelling'){updateJob(job,'正在取消创作…',phase:'cancelling');await saveMusicJobs();}
         if(!isTerminal(job)&&!monitoring.contains(job))unawaited(monitorMusic(job));
       }
-    }catch(e){notify('无法确认取消：$e');}
+    }catch(e){notify('暂时无法确认是否取消，请检查连接后重试。');}
     finally{a?.close();cancellingMusic.remove(job);if(mounted)setState((){});}
   }
   Future<void> discardMusicRecord(Map<String,dynamic> j)async{
     if(monitoring.contains(j)||isTerminal(j))return;
-    final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('清除本地任务记录？'),content:const Text('只清除手机记录，不代表服务器任务已取消。请在确认任务失效或无需获取时使用。'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('返回')),TextButton(onPressed:()=>Navigator.pop(c,true),child:const Text('清除'))]));
+    final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('移除创作记录？'),content:const Text('只会移除手机上的记录，创作可能仍在继续。确认不再需要找回这次创作后再移除。'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('返回')),TextButton(onPressed:()=>Navigator.pop(c,true),child:const Text('清除'))]));
     if(yes==true&&mounted&&!monitoring.contains(j)&&!isTerminal(j)){
-      await finishJob(j,'discarded','已清除本地记录，服务器状态未知');
+      await finishJob(j,'discarded','已移除手机记录，无法确认创作是否停止');
     }
   }
   Future<void> cancelPending() async {
     final job=pending;
     if(job==null || cancelling)return;
-    if(job['submitted']==false){notify('提交结果尚未确认，请先继续获取任务');return;}
+    if(job['submitted']==false){notify('暂时无法确认创作状态，请先重新连接');return;}
     if(!mounted||pending!=job||isTerminal(job)||job['phase']=='cancelling')return;
     setState(()=>cancelling=true);
     AceApi? a;
@@ -1152,18 +1152,18 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       final state=await a.cancel(job['id'] as String);
       if(!mounted)return;
       if(!isTerminal(job)){
-        if(state=='cancelled'){await finishJob(job,'cancelled','服务器已确认取消');}
-        else if(state=='cancelling'){updateJob(job,'正在停止服务器任务…',phase:'cancelling');await savePending(job);}
-        else{updateJob(job,'任务已经结束，请获取结果');}
+        if(state=='cancelled'){await finishJob(job,'cancelled','已取消创作');}
+        else if(state=='cancelling'){updateJob(job,'正在取消创作…',phase:'cancelling');await savePending(job);}
+        else{updateJob(job,'创作已结束，请查看结果');}
       }
       if(!busy&&pending==job&&!isTerminal(job))await resumePending();
-    }catch(e){notify('无法确认取消：$e');}
+    }catch(e){notify('暂时无法确认是否取消，请检查连接后重试。');}
     finally{a?.close();if(mounted)setState(()=>cancelling=false);}
   }
   Future<void> discardMissing() async {
     final job=pending;if(job==null||busy)return;
-    final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('清除本地任务记录？'),content:const Text('仅清除本地记录，不保证服务器任务停止。只有确认服务器不存在此任务时使用。'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('返回')),TextButton(onPressed:()=>Navigator.pop(c,true),child:const Text('清除'))]));
-    if(yes==true&&mounted&&pending==job&&!busy){await finishJob(job,'discarded','已清除本地记录，服务器状态未知');setState(()=>status='已清除本地任务记录');}
+    final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('移除创作记录？'),content:const Text('只会移除手机上的记录，创作可能仍在继续。请先确认创作已经停止。'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('返回')),TextButton(onPressed:()=>Navigator.pop(c,true),child:const Text('清除'))]));
+    if(yes==true&&mounted&&pending==job&&!busy){await finishJob(job,'discarded','已移除手机记录，无法确认创作是否停止');setState(()=>status='已移除创作记录');}
   }
   bool openingEngine=false;
   Future<void> modelSettings() async {
@@ -1211,7 +1211,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         sources.add(AudioSource.uri(Uri.file(file.path),tag:MediaItem(id:item['file'].toString(),title:item['name'].toString(),artist:authorLabel(item))));
       }
       final index=available.indexWhere((item)=>item['file']==w['file']);
-      if(index<0)throw const FileSystemException('本地音频文件不存在');
+      if(index<0)throw const FileSystemException('找不到这首歌的音频文件');
       await player.pause();
       playbackQueue=available;
       await player.setAudioSource(ConcatenatingAudioSource(children:sources),initialIndex:index,initialPosition:position);
@@ -1233,7 +1233,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         await player.seek(Duration.zero);
       }
       await player.play();
-    } catch(e) { notify('播放失败：$e'); }
+    } catch(e) { notify(friendlyCreationError(e,fallback:'这首歌暂时无法播放，请重试。')); }
   }
   Future<void> skip(bool next) async{
     if(loadingPlayback)return;
@@ -1241,7 +1241,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       if(next && player.hasNext)await player.seekToNext();
       if(!next && player.hasPrevious)await player.seekToPrevious();
       await rememberPlayback();
-    }catch(e){notify('切换歌曲失败：$e');}
+    }catch(e){notify(friendlyCreationError(e,fallback:'暂时无法切换歌曲，请重试。'));}
   }
   Future<void> action(String action, Map<String,dynamic> w, BuildContext anchor) async {
     try {
@@ -1258,7 +1258,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         await showPlayer(w);
       } else if (action == 'recreate') {
         if(taskActive) { notifyCreationBusy(); return; }
-        final d=w['draft']; if(d is! Map) { notify('此旧作品没有保存完整创作参数'); return; }
+        final d=w['draft']; if(d is! Map) { notify('这首旧作品缺少原来的创作内容，无法直接再次创作'); return; }
         setState(() { applyDraft(Map<String,dynamic>.from(d)); creationGroup=workGroup(w); songName.text=w['name'].toString(); customCreation=true; tab=0; }); await saveDraft();
       } else if (action == 'lyrics') {
         final dir = await getTemporaryDirectory();
@@ -1289,7 +1289,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         final f = await localFile(w); if(await f.exists()) await f.delete();
         if (mounted) setState(()=>works.remove(w)); await persist();
       }
-    } catch(e) { notify('操作失败：$e'); }
+    } catch(e) { notify(friendlyCreationError(e,fallback:'操作未完成，请再试一次。')); }
   }
   String authorLabel(Map<String,dynamic> w){final a=(w['author']??'').toString().trim();return a.isEmpty?'未署名':a;}
   String clock(Duration d)=>'${d.inMinutes.toString().padLeft(2,'0')}:${(d.inSeconds%60).toString().padLeft(2,'0')}';
@@ -1313,7 +1313,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         actions:[IconButton(tooltip:'关闭歌词',onPressed:()=>Navigator.pop(route),icon:Icon(Icons.close,color:muted,size:22))]),
       body:ValueListenableBuilder<Map<String,dynamic>?>(valueListenable:currentTrack,builder:(c,track,_){
         final item=track??initial;
-        final plain=(item['lyrics']??'').toString().replaceAll(RegExp(r'^\[[^\]]+\]\s*',multiLine:true),'').trim();
+        final plain=lyricsForReading((item['lyrics']??'').toString());
         return SafeArea(child:ListView(key:ValueKey(item['file']),padding:const EdgeInsets.fromLTRB(24,18,24,28),children:[
           Text(item['name'].toString(),textAlign:TextAlign.center,style:TextStyle(color:heading,fontSize:20,fontWeight:FontWeight.w500)),
           const SizedBox(height:18),
@@ -1332,7 +1332,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         actions:[IconButton(onPressed:()=>showShareVideo(currentTrack.value??w),icon:Icon(Icons.share_outlined,color:accent))]),
       body:ValueListenableBuilder<Map<String,dynamic>?>(valueListenable:currentTrack,builder:(context,track,_){
         final item=track??w;
-        final plain=(item['lyrics']??'').toString().replaceAll(RegExp(r'^\[[^\]]+\]\s*',multiLine:true),'').trim();
+        final plain=lyricsForReading((item['lyrics']??'').toString());
         final lines=plain.split('\n').where((v)=>v.trim().isNotEmpty).take(3).join('\n');
         return SafeArea(child:LayoutBuilder(builder:(c,box)=>ListView(padding:const EdgeInsets.fromLTRB(20,16,20,20),children:[
           Center(child:StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,state){
@@ -1428,16 +1428,16 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         setState((){w['cover_theme']=choice;w.remove('cover');});
       }
       await persist();
-    }catch(e){notify('无法更换封面：$e');}
+    }catch(e){notify(friendlyCreationError(e,fallback:'暂时无法更换封面，请重试。'));}
   }
   Future<void> showShareVideo(Map<String,dynamic> w)async{
     try{final file=await localFile(w);if(!mounted)return;await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ShareVideoPage(work:w,file:file,cover:workCover(w),positions:player.positionStream,previewClip:(start,length)async{
       if(playing!=w['file'])await loadQueue(w);
       await player.seek(Duration(milliseconds:(start*1000).round()));unawaited(player.play());
-    },stopPreview:()=>player.pause())));}catch(e){notify('无法打开分享页面：$e');}
+    },stopPreview:()=>player.pause())));}catch(e){notify(friendlyCreationError(e,fallback:'暂时无法分享这首作品，请重试。'));}
   }
   Future<void> showExport(Map<String,dynamic> w)async{
-    try{final file=await localFile(w);if(!mounted)return;await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ExportPage(work:w,file:file,cover:workCover(w))));}catch(e){notify('无法导出：$e');}
+    try{final file=await localFile(w);if(!mounted)return;await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ExportPage(work:w,file:file,cover:workCover(w))));}catch(e){notify(friendlyCreationError(e,fallback:'暂时无法导出作品，请重试。'));}
   }
   Widget panel(Widget child) => Card(margin: EdgeInsets.zero, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
     child: Padding(padding: const EdgeInsets.all(12),child: child));
@@ -1585,10 +1585,10 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     final saved=await Navigator.push<String>(context,MaterialPageRoute(builder:(ctx)=>Scaffold(
       backgroundColor:pageBg,
       appBar:AppBar(backgroundColor:pageBg,surfaceTintColor:Colors.transparent,
-        title:Text('完整提示词',style:TextStyle(color:heading,fontWeight:FontWeight.w500,fontSize:18)),
+        title:Text('音乐描述',style:TextStyle(color:heading,fontWeight:FontWeight.w500,fontSize:18)),
         actions:[TextButton(onPressed:()=>Navigator.pop(ctx,value),child:const Text('完成'))]),
       body:SafeArea(child:Padding(padding:const EdgeInsets.all(20),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text('完整音乐描述 · 可编辑',style:TextStyle(color:muted,fontSize:13)),
+        Text('你可以调整想要的音乐感觉。',style:TextStyle(color:muted,fontSize:13)),
         const SizedBox(height:10),
         Expanded(child:TextFormField(initialValue:value,maxLines:null,expands:true,
           textAlignVertical:TextAlignVertical.top,style:TextStyle(fontSize:15,height:1.6,color:ink),
@@ -1604,14 +1604,14 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     animation:Listenable.merge([themeTopic,prompt]),builder:(context,_) {
       final current=prompt.text.trim().isNotEmpty&&composedTopic==themeTopic.text.trim()&&composedId==templateId&&templateId!=null;
       return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        customLabel('音乐描述',trailing:Text(current?'模板已填充':'待智能完善',style:TextStyle(color:subtle,fontSize:12))),
+        customLabel('音乐描述',trailing:Text(current?'已为你搭配':'待完善',style:TextStyle(color:subtle,fontSize:12))),
         customCard(Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
           Padding(padding:const EdgeInsets.only(top:8,bottom:3),child:Text(
-            current?(chineseDescription.isNotEmpty?chineseDescription:templateDescription(selectedTemplate??{'name':'音乐','tags':[]},themeTopic.text.trim(),{})):'根据创作主题和模板生成音乐描述……',
+            current?(chineseDescription.isNotEmpty?chineseDescription:templateDescription(selectedTemplate??{'name':'音乐','tags':[]},themeTopic.text.trim(),{})):'写下主题，让我们为你搭配音乐……',
             maxLines:3,overflow:TextOverflow.ellipsis,
             style:TextStyle(fontSize:14,height:1.5,color:current?ink:subtle))),
           Align(alignment:Alignment.centerRight,child:customInlineAction(
-            '查看与编辑完整提示词',current&&!taskActive?editTemplatePrompt:null))
+            '编辑音乐描述',current&&!taskActive?editTemplatePrompt:null))
         ]))
       ]);
     });
@@ -1639,7 +1639,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
             const SizedBox(width:10),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
               Text(templateTitle,style:TextStyle(color:heading,fontSize:16,fontWeight:FontWeight.w500)),
               const SizedBox(height:4),
-              Text(selectedTemplate?['scene']?.toString()??(loadingTemplates?'正在读取模板…':templates.isEmpty?'从服务器获取模板':'${templates.length} 套预设 · 一键应用'),
+              Text(selectedTemplate?['scene']?.toString()??(loadingTemplates?'正在读取模板…':templates.isEmpty?'暂时没有可用模板':'${templates.length} 套创作灵感 · 一键选用'),
                 style:TextStyle(fontSize:12,color:muted),maxLines:2,overflow:TextOverflow.ellipsis)
             ])),Icon(Icons.keyboard_arrow_down,color:accent,size:20)
           ])))),
@@ -1669,20 +1669,20 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       ])),
       if(!instrumental)...[
         customCard(Column(children:[
-          customField(lyrics,aiLyricsSelected?'开始创作时自动生成歌词……':templateMode?'根据主题和模板生成专属歌词……':'写下自己的歌词，或者交给 AI……',lines:4,embedded:true,padding:const EdgeInsets.fromLTRB(0,7,0,9),onChanged:(_){if(aiLyricsSelected)setState(()=>aiLyricsSelected=false);scheduleDraft();}),
+          customField(lyrics,aiLyricsSelected?'让 AI 为你的故事写词……':templateMode?'根据主题和模板生成专属歌词……':'写下自己的歌词，或者交给 AI……',lines:4,embedded:true,padding:const EdgeInsets.fromLTRB(0,7,0,9),onChanged:(_){if(aiLyricsSelected)setState(()=>aiLyricsSelected=false);scheduleDraft();}),
           customDivider(),
           Row(children:[
             customInlineAction(aiLyricsSelected?'已选 AI 写词':'AI 帮我写',toggleAiLyrics,icon:aiLyricsSelected?Icons.check_circle_outline:Icons.auto_awesome_outlined),
             const Spacer(),customInlineAction('全屏编辑',taskActive?null:editLyrics)
           ]),
-          if(aiLyricsSelected)Padding(padding:const EdgeInsets.only(bottom:8),child:Text(lyrics.text.trim().isEmpty?'继续填写演绎方式，点击开始创作后生成歌词。':'开始创作后使用 AI 新歌词，当前歌词暂时保留。',style:TextStyle(color:subtle,fontSize:12))),
-          if(previousLyrics!=null&&previousLyrics!.trim().isNotEmpty)customInlineAction('撤销替换',taskActive?null:(){setState((){final old=lyrics.text;lyrics.text=previousLyrics!;previousLyrics=old;aiLyricsSelected=false;});scheduleDraft();})
+          if(aiLyricsSelected)Padding(padding:const EdgeInsets.only(bottom:8),child:Text(lyrics.text.trim().isEmpty?'继续选择声音和时长，开始创作后为你写词。':'开始创作后为你写一版新词，暂时保留当前歌词。',style:TextStyle(color:subtle,fontSize:12))),
+          if(previousLyrics!=null&&previousLyrics!.trim().isNotEmpty)customInlineAction('恢复上一版歌词',taskActive?null:(){setState((){final old=lyrics.text;lyrics.text=previousLyrics!;previousLyrics=old;aiLyricsSelected=false;});scheduleDraft();})
         ])),
       ],
       const SizedBox(height:14),customLabel('演绎方式'),
       customCard(Column(children:[
         if(!instrumental)...[
-          customOption(Icons.mic_none,'演唱人声',voice,taskActive?null:()=>customSelect<String>('演唱人声',voice,['自动','男声','女声','男女合唱'],(v)=>v,(v)=>setState((){voice=v;scheduleDraft();}))),
+          customOption(Icons.mic_none,'演唱声音',voice,taskActive?null:()=>customSelect<String>('演唱声音',voice,['自动','男声','女声','男女合唱'],(v)=>v,(v)=>setState((){voice=v;scheduleDraft();}))),
           customDivider()
         ],
         customOption(Icons.schedule,'歌曲时长',customDurationLabel(duration),taskActive?null:()=>customSelect<int>('歌曲时长',duration,[15,30,60,120,180,300],customDurationLabel,(v)=>setState((){duration=v;scheduleDraft();})))
@@ -1746,9 +1746,9 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     lyricGrid(['自动','温柔','思念','治愈','伤感','热血','快乐','释怀'],4,lyricEmotion,(v)=>v,(v)=>setState((){lyricEmotion=v;scheduleDraft();}),white:true),
     const SizedBox(height:14),
     customCard(Column(children:[
-      customOption(Icons.translate,'歌词语言','中文',()=>notify('当前歌词服务使用中文')),
+      customOption(Icons.translate,'歌词语言','中文',()=>notify('目前支持中文歌词')),
       customDivider(),
-      customOption(Icons.schedule,'适用歌曲时长',customDurationLabel(lyricDuration),taskActive?null:()=>customSelect<int>('适用歌曲时长',lyricDuration,[15,30,60,120,180,300],customDurationLabel,(v)=>setState((){lyricDuration=v;scheduleDraft();})))
+      customOption(Icons.schedule,'歌曲时长',customDurationLabel(lyricDuration),taskActive?null:()=>customSelect<int>('歌曲时长',lyricDuration,[15,30,60,120,180,300],customDurationLabel,(v)=>setState((){lyricDuration=v;scheduleDraft();})))
     ])),
     const SizedBox(height:14),musePrimary(pending!=null?'查看创作进度':'开始写歌词',Icons.draw_outlined,pending!=null?()=>showTask():taskActive?notifyCreationBusy:!ready?null:()=>generateLyrics()),
     ValueListenableBuilder<TextEditingValue>(valueListenable:lyricOutput,builder:(c,v,_)=>v.text.trim().isEmpty?const SizedBox.shrink():Center(child:customInlineAction('查看歌词作品',taskActive?null:showLyricResult)))
@@ -1766,7 +1766,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     String? next;
     try{
       await Navigator.push<void>(context,MaterialPageRoute(builder:(ctx)=>StatefulBuilder(builder:(c,refresh){
-        final content=showLyricTags?lyricOutput.text:lyricOutput.text.replaceAll(RegExp(r'^\[[^\]]+\][ \t]*\n?',multiLine:true),'').trim();
+        final content=lyricsForReading(lyricOutput.text,sections:showLyricTags);
         final name=lyricTitle.trim().isNotEmpty?lyricTitle:lyricTopic.text.isEmpty?'我的歌词':shortText(lyricTopic.text,24);
         Future<void> rename()async{
           final v=await editText('歌词作品名称',name);
@@ -1776,7 +1776,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           final v=await editText('修改歌词',lyricOutput.text);
           if(v!=null&&v.trim().isNotEmpty&&mounted){lyricOutput.text=v;await saveLyricResult();if(c.mounted)refresh((){});}
         }
-        Future<void> copy()async{await Clipboard.setData(ClipboardData(text:content));if(mounted)notify('歌词已复制');}
+        Future<void> copy()async{await Clipboard.setData(ClipboardData(text:lyricsForReading(lyricOutput.text)));if(mounted)notify('歌词已复制');}
         return Scaffold(backgroundColor:pageBg,appBar:AppBar(backgroundColor:pageBg,surfaceTintColor:Colors.transparent,centerTitle:true,
           leading:IconButton(onPressed:()=>Navigator.pop(c),icon:Icon(Icons.arrow_back_ios_new,color:accent,size:19)),
           title:Text('歌词作品',style:TextStyle(color:heading,fontSize:18,fontWeight:FontWeight.w500)),
@@ -1789,7 +1789,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
               IconButton(tooltip:'修改名称',onPressed:rename,icon:Icon(Icons.edit_outlined,size:16,color:subtle))
             ]),
             Text(lyricStyleLabel(lyricStyle)+' · '+lyricEmotion,textAlign:TextAlign.center,style:TextStyle(color:muted,fontSize:14)),
-            const SizedBox(height:20),customLabel('歌词正文',trailing:customInlineAction(showLyricTags?'隐藏结构标签':'显示结构标签',()=>refresh(()=>showLyricTags=!showLyricTags))),
+            const SizedBox(height:20),customLabel('歌词正文',trailing:customInlineAction(showLyricTags?'隐藏歌曲段落':'显示歌曲段落',()=>refresh(()=>showLyricTags=!showLyricTags))),
             customCard(SizedBox(width:double.infinity,child:Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:12),child:SelectableText(content,textAlign:TextAlign.center,style:TextStyle(fontSize:16,height:2,color:heading))))),
             const SizedBox(height:12),Row(children:[
               Expanded(child:museActionCard('修改歌词',Icons.edit_outlined,taskActive?null:modify)),
@@ -1799,7 +1799,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
             const SizedBox(height:12),
             Material(color:accent,borderRadius:BorderRadius.circular(18),child:InkWell(borderRadius:BorderRadius.circular(18),onTap:taskActive?notifyCreationBusy:(){next='music';Navigator.pop(c);},child:Padding(padding:const EdgeInsets.symmetric(vertical:16,horizontal:8),child:Column(children:[
               const Row(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(Icons.music_note_outlined,color:Colors.white,size:21),SizedBox(width:5),Text('把它变成一首歌',style:TextStyle(color:Colors.white,fontSize:17))]),
-              const SizedBox(height:6),Text('携带歌词与创作风格，进入音乐创作',textAlign:TextAlign.center,style:TextStyle(color:Colors.white.withValues(alpha:.8),fontSize:12))
+              const SizedBox(height:6),Text('为这段文字配上旋律',textAlign:TextAlign.center,style:TextStyle(color:Colors.white.withValues(alpha:.8),fontSize:12))
             ])))),
             const SizedBox(height:14),if(prefs!=null&&lyricRecordId.isNotEmpty)savedNote('歌词已自动保存')
           ])));
@@ -1817,8 +1817,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Future<void> versionAction(Map<String,dynamic> w,String type)async{
     if(taskActive){notifyCreationBusy();return;}
     final old=w['draft'];
-    if(old is! Map){notify('旧作品没有保存完整创作参数');return;}
-    final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('创作新的版本'),content:const Text('将使用这首作品的创作参数，替换当前编辑草稿。原作品不会被覆盖。'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('取消')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('继续'))]));
+    if(old is! Map){notify('这首旧作品缺少原来的创作内容，无法直接再次创作');return;}
+    final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('创作新的版本'),content:const Text('将沿用这首歌的创作内容，替换当前草稿。原作品仍会保留。'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('取消')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('继续'))]));
     if(yes!=true||!mounted||taskActive)return;
     setState((){applyDraft(Map<String,dynamic>.from(old));creationGroup=workGroup(w);songName.text=w['name'].toString();tab=0;customCreation=true;});
     await saveDraft();
@@ -1942,14 +1942,14 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Widget settingsPage()=>ListView(keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,padding:const EdgeInsets.all(20),children:[
     Text('设置',style:TextStyle(fontSize:27,fontWeight:FontWeight.bold,color:ink)),
     const SizedBox(height:22),
-    Text('服务器连接',style:TextStyle(fontSize:13,fontWeight:FontWeight.w600,color:muted)),
+    Text('创作服务连接',style:TextStyle(fontSize:13,fontWeight:FontWeight.w600,color:muted)),
     const SizedBox(height:8),
     panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
       Row(children:[
         Container(width:42,height:42,decoration:BoxDecoration(color:tint,borderRadius:BorderRadius.circular(13)),child:Icon(Icons.dns_outlined,color:accent)),
         const SizedBox(width:12),
         Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          Text('服务器连接',style:TextStyle(color:heading,fontSize:16,fontWeight:FontWeight.w600)),
+          Text('创作服务连接',style:TextStyle(color:heading,fontSize:16,fontWeight:FontWeight.w600)),
           const SizedBox(height:4),
           Row(children:[
             Container(width:8,height:8,decoration:BoxDecoration(shape:BoxShape.circle,color:connectionState=='connected'?const Color(0xff329568):connectionState=='error'?Colors.red:connectionState=='checking'?Colors.orange:subtle)),
@@ -1970,18 +1970,18 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       const Divider(height:18),
       TextField(controller:token,onChanged:connectionEdited,onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),textInputAction:TextInputAction.done,
         enabled:!taskActive&&!checking,obscureText:true,autocorrect:false,enableSuggestions:false,
-        decoration:const InputDecoration(labelText:'API Key',prefixIcon:Icon(Icons.key_outlined))),
+        decoration:const InputDecoration(labelText:'连接密钥',prefixIcon:Icon(Icons.key_outlined))),
       const SizedBox(height:12),
       SizedBox(width:double.infinity,child:FilledButton(onPressed:taskActive||checking||probing?null:check,child:Text(checking?'连接中…':'连接并保存'))),
       if(connection.isNotEmpty)Padding(padding:const EdgeInsets.only(top:8),child:Text(connection,style:TextStyle(color:muted,fontSize:12))),
     ])),
     const SizedBox(height:20),
-    Text('开发管理',style:TextStyle(fontSize:13,fontWeight:FontWeight.w600,color:muted)),
+    Text('高级设置（管理员）',style:TextStyle(fontSize:13,fontWeight:FontWeight.w600,color:muted)),
     const SizedBox(height:8),
     panel(Column(children:[
       ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.tune_rounded,color:purple),
         title:const Text('引擎管理',style:TextStyle(fontWeight:FontWeight.w600)),
-        subtitle:const Text('仅限可信内网 · 音乐、歌词模型及运行参数'),
+        subtitle:const Text('管理员专用 · 调整电脑端创作引擎'),
         trailing:openingEngine?const SizedBox(width:20,height:20,child:CircularProgressIndicator(strokeWidth:2)):const Icon(Icons.chevron_right),
         onTap:openingEngine?null:modelSettings),
       const Divider(height:1),
@@ -1995,7 +1995,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         }),
     ])),
     const SizedBox(height:20),
-    Text('已配置的 MUSE HTTPS 服务会自动选择内网或外网连接。仅配置内网 HTTP 时，请在可信 Wi-Fi 下使用。',style:TextStyle(color:subtle,fontSize:12,height:1.5)),
+    Text('MUSE 会自动选择可用的连接方式。仅使用内网地址时，请连接可信的 Wi-Fi。',style:TextStyle(color:subtle,fontSize:12,height:1.5)),
     const SizedBox(height:20),
     Center(child:Text('MUSE · 开发测试版',style:TextStyle(color:subtle,fontSize:12))),
   ]);
