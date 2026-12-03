@@ -62,7 +62,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   int inspirationPage=0;
   String? creationGroup;
   final author=TextEditingController(), lyricTopic=TextEditingController(), lyricCustom=TextEditingController(), lyricOutput=TextEditingController();
-  String lyricStyle='自动';
+  String lyricStyle='自动',lyricTitle='',lyricRecordId='';
+  bool lyricResultOpen=false;
   int lyricDuration=60;
   bool showingSettings=false;
   static const developmentSettings=bool.fromEnvironment('MUSE_DEV_SETTINGS',defaultValue:true);
@@ -173,7 +174,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       await p.setString('idea_draft',idea.text);
       await p.setString('mode_drafts',jsonEncode({'free':templateMode?freeDraft:draft(),'template':templateMode?draft():templateDraft}));
       await p.setString('lyric_history',jsonEncode(lyricHistory));
-      await p.setString('lyric_draft',jsonEncode({'topic':lyricTopic.text,'style':lyricStyle,'custom':lyricCustom.text,'duration':lyricDuration,'lyrics':lyricOutput.text,'emotion':lyricEmotion}));
+      await p.setString('lyric_draft',jsonEncode({'topic':lyricTopic.text,'style':lyricStyle,'custom':lyricCustom.text,'duration':lyricDuration,'lyrics':lyricOutput.text,'emotion':lyricEmotion,'title':lyricTitle,'record_id':lyricRecordId}));
     }
   }
   Map<String,dynamic> draft()=>{'name':songName.text,'author':author.text,'prompt':prompt.text,'lyrics':lyrics.text,
@@ -243,7 +244,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         try{lyricHistory=(jsonDecode(p.getString('lyric_history')??'[]') as List).map((e)=>Map<String,dynamic>.from(e as Map)).toList();}catch(_){}
         if(author.text.isEmpty)author.text=p.getString('author')??'';
         idea.text=p.getString('idea_draft')??'';
-        try{final raw=p.getString('lyric_draft');if(raw!=null){final d=jsonDecode(raw) as Map;lyricTopic.text=d['topic']?.toString()??'';lyricCustom.text=d['custom']?.toString()??'';lyricOutput.text=d['lyrics']?.toString()??'';final st=d['style'];if(st is String)lyricStyle=st;lyricEmotion=d['emotion']?.toString()??'自动';final du=d['duration'];if([15,30,60,120,180,300].contains(du))lyricDuration=du as int;}}catch(_){}
+        try{final raw=p.getString('lyric_draft');if(raw!=null){final d=jsonDecode(raw) as Map;lyricTopic.text=d['topic']?.toString()??'';lyricCustom.text=d['custom']?.toString()??'';lyricOutput.text=d['lyrics']?.toString()??'';lyricTitle=d['title']?.toString()??'';lyricRecordId=d['record_id']?.toString()??'';final st=d['style'];if(st is String)lyricStyle=st;lyricEmotion=d['emotion']?.toString()??'自动';final du=d['duration'];if([15,30,60,120,180,300].contains(du))lyricDuration=du as int;}}catch(_){}
         completionId=p.getString('unseen_completion');
         try{final f=p.getString('last_failure');if(f!=null)lastFailure=Map<String,dynamic>.from(jsonDecode(f) as Map);}catch(_){}
         ready=true;
@@ -474,11 +475,23 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     await generate();
   }
   Future<void> showLyricHistory()async{
-    await showModalBottomSheet<void>(context:context,isScrollControlled:true,showDragHandle:true,builder:(c)=>SafeArea(child:ListView(shrinkWrap:true,padding:const EdgeInsets.all(20),children:[
-      Text('歌词历史',style:TextStyle(fontSize:23,color:heading,fontWeight:FontWeight.w700)),const SizedBox(height:12),
+    final item=await showModalBottomSheet<Map<String,dynamic>>(context:context,isScrollControlled:true,showDragHandle:true,backgroundColor:pageBg,builder:(c)=>SafeArea(child:ListView(shrinkWrap:true,padding:const EdgeInsets.all(20),children:[
+      Text('歌词历史',style:TextStyle(fontSize:23,color:heading,fontWeight:FontWeight.w600)),const SizedBox(height:12),
       if(lyricHistory.isEmpty)const Text('还没有保存的歌词'),
-      for(final item in lyricHistory)ListTile(title:Text(item['topic'].toString()),subtitle:Text(item['lyrics'].toString(),maxLines:2,overflow:TextOverflow.ellipsis),onTap:taskActive?null:(){setState((){lyricTopic.text=item['topic'].toString();lyricOutput.text=item['lyrics'].toString();lyricStyle=item['style']?.toString()??'自动';lyricEmotion=item['emotion']?.toString()??'自动';lyricDuration=[15,30,60,120,180,300].contains(item['duration'])?item['duration'] as int:60;});scheduleDraft();Navigator.pop(c);})
+      for(final item in lyricHistory)Padding(padding:const EdgeInsets.only(bottom:8),child:customCard(ListTile(
+        contentPadding:EdgeInsets.zero,title:Text((item['title']??item['topic']).toString(),style:TextStyle(color:heading)),
+        subtitle:Text(item['lyrics'].toString(),maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(color:muted)),
+        trailing:Icon(Icons.chevron_right,color:subtle,size:18),onTap:taskActive?null:()=>Navigator.pop(c,item))))
     ])));
+    if(!mounted||item==null||taskActive)return;
+    setState((){
+      lyricTopic.text=item['topic'].toString();lyricOutput.text=item['lyrics'].toString();
+      lyricTitle=item['title']?.toString()??'';lyricRecordId=(item['id']??item['created']??'').toString();
+      lyricStyle=item['style']?.toString()??'自动';lyricEmotion=item['emotion']?.toString()??'自动';
+      lyricCustom.text=item['custom']?.toString()??'';
+      lyricDuration=[15,30,60,120,180,300].contains(item['duration'])?item['duration'] as int:60;
+    });
+    await saveDraft();if(mounted)await showLyricResult();
   }
 
   Future<void> generateIdea() async {
@@ -518,7 +531,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       final lyricBase=lt==null?(lyricStyle=='自定义'?lyricCustom.text.trim():lyricStyle=='自动'?'':lyricStyle):templateLyricStyle(lt,{'lyrics':lt['lyrics']});
       final payload=draftRequest??<String,dynamic>{'prompt':shortText((quick?['description']??lyricTopic.text.trim()).toString(),500),'style':shortText(quick!=null?(quick['lyric_style']??'').toString():lyricBase+(lyricEmotion=='自动'?'':'；情绪：'+lyricEmotion),500),'duration':quick!=null?(quick['draft'] as Map)['duration']:lyricDuration,'voice':quick!=null?(quick['draft'] as Map)['voice']??'自动':'自动'};
       await saveConnection();
-      final job=<String,dynamic>{'id':newRequestId(),'submitted':false,'server':serverAddress,'lan_host':localTlsHost,'server_generation':museServerGeneration,'kind':'lyrics','created':DateTime.now().toIso8601String(),'payload':payload,'description':payload['prompt'],'phase':'submitting','message':'正在提交任务…',if(quick!=null)'quick_music':quick,if(draftRequest!=null)'draft_lyrics':true,'lyric_style':lyricStyle,'lyric_emotion':lyricEmotion};
+      final job=<String,dynamic>{'id':newRequestId(),'submitted':false,'server':serverAddress,'lan_host':localTlsHost,'server_generation':museServerGeneration,'kind':'lyrics','created':DateTime.now().toIso8601String(),'payload':payload,'description':payload['prompt'],'phase':'submitting','message':'正在提交任务…',if(quick!=null)'quick_music':quick,if(draftRequest!=null)'draft_lyrics':true,'lyric_style':lyricStyle,'lyric_emotion':lyricEmotion,'lyric_custom':lyricCustom.text};
       await savePending(job);
       if(mounted){setState((){});unawaited(showTask(job));}
       await submitIntent(a,job);
@@ -538,7 +551,16 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       if(yes!=true||!mounted)return;
     }
     FocusManager.instance.primaryFocus?.unfocus();
-    if(mounted)setState((){previousLyrics=lyrics.text;lyrics.text=value;if(lyricTopic.text.trim().isNotEmpty)prompt.text=lyricTopic.text.trim();duration=lyricDuration;instrumental=false;creationGroup=null;final t=templates.where((t)=>t['id']==lyricStyle).firstOrNull;templateMode=t!=null;templateId=t?['id']?.toString();themeTopic.text=shortText(lyricTopic.text,100);composedId='';composedTopic='';customCreation=true;tab=0;showingSettings=false;});
+    if(mounted)setState((){
+      previousLyrics=lyrics.text;lyrics.text=value;
+      final topic=lyricTopic.text.trim()+(lyricEmotion=='自动'?'':'；情绪：'+lyricEmotion);
+      prompt.text=topic;duration=lyricDuration;instrumental=false;creationGroup=null;voice='自动';
+      songName.text=lyricTitle.trim();
+      final t=templates.where((t)=>t['id']==lyricStyle).firstOrNull;
+      templateMode=t!=null;templateId=t?['id']?.toString();themeTopic.text=shortText(topic,100);
+      style=lyricStyle=='自定义'?'自定义':'自动';custom.text=lyricStyle=='自定义'?lyricCustom.text:'';
+      composedId='';composedTopic='';customCreation=true;tab=0;showingSettings=false;
+    });
     await saveDraft();
   }
   Future<void> generate() async {
@@ -651,7 +673,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         if(mounted&&!isTerminal(music))unawaited(monitorMusic(music));
         return;
       }
-      if(job['draft_lyrics']==true){previousLyrics=lyrics.text;lyrics.text=value;}else{lyricOutput.text=value;lyricHistory.insert(0,{'topic':job['description'],'style':job['lyric_style']??'自动','emotion':job['lyric_emotion']??'自动','duration':payload['duration'],'lyrics':value,'created':DateTime.now().toIso8601String()});}
+      if(job['draft_lyrics']==true){previousLyrics=lyrics.text;lyrics.text=value;}else{lyricOutput.text=value;lyricTitle=shortText(job['description'].toString(),24);lyricRecordId=job['id'].toString();lyricHistory.insert(0,{'id':lyricRecordId,'title':lyricTitle,'topic':job['description'],'style':job['lyric_style']??'自动','custom':job['lyric_custom']??'','emotion':job['lyric_emotion']??'自动','duration':payload['duration'],'lyrics':value,'created':DateTime.now().toIso8601String()});}
       await saveDraft();await finishJob(job,'succeeded','歌词已生成');
       if(mounted&&!taskViewOpen)notify('歌词已生成');return;
     }
@@ -919,6 +941,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     }else if(continueMusic||viewLyrics){
       Navigator.of(context).popUntil((route)=>route.isFirst);
       setState((){tab=viewLyrics?2:0;customCreation=false;showingSettings=false;});
+      if(viewLyrics&&lyricOutput.text.trim().isNotEmpty)await showLyricResult();
     }
     if(mounted&&completionId!=null&&displayedId==null)WidgetsBinding.instance.addPostFrameCallback((_)=>presentCompletion());
   }
@@ -1467,26 +1490,98 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           const SizedBox(width:7),Text(taskActive?'查看创作进度':'开始创作',style:const TextStyle(fontSize:16,fontWeight:FontWeight.w500))
         ])))
     ]);
-  Widget lyricsPage()=>ListView(keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,padding:const EdgeInsets.fromLTRB(20,12,20,24),children:[
-    Row(children:[Expanded(child:Text('AI 写歌词',style:TextStyle(fontSize:27,fontWeight:FontWeight.w700,color:heading))),IconButton(tooltip:'歌词历史',onPressed:showLyricHistory,icon:Icon(Icons.history,color:accent))]),const SizedBox(height:12),
-    Container(padding:const EdgeInsets.all(20),decoration:BoxDecoration(borderRadius:BorderRadius.circular(18),gradient:LinearGradient(colors:[tint,const Color(0xfff1e9fc)])),child:Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('把心事，写成诗。',style:TextStyle(fontSize:22,fontWeight:FontWeight.w600,color:heading)),const SizedBox(height:8),Text('那些说不出口的话，让歌词替你表达。',style:TextStyle(fontSize:12,color:muted))])),Icon(Icons.history_edu,size:58,color:const Color(0xff9770ce))])),
-    const SizedBox(height:20),sectionLabel('你想写什么？'),field(lyricTopic,'一个故事、一段回忆、一个人，或者此刻的心情……',lines:4,limit:500),
-    const SizedBox(height:16),sectionLabel('歌词风格',trailing:Text('单选',style:TextStyle(color:subtle,fontSize:12))),
-    Wrap(spacing:8,runSpacing:8,children:lyricStyles.map((v)=>choice(lyricStyleLabel(v),lyricStyle==v,taskActive?null:()=>setState((){lyricStyle=v;scheduleDraft();}))).toList()),
-    if(lyricStyle=='自定义')...[const SizedBox(height:8),field(lyricCustom,'输入歌词风格',lines:1)],
-    const SizedBox(height:18),sectionLabel('情感表达'),Wrap(spacing:8,runSpacing:8,children:['自动','温柔','思念','治愈','伤感','热血','快乐','释怀'].map((v)=>choice(v,lyricEmotion==v,taskActive?null:()=>setState((){lyricEmotion=v;scheduleDraft();}))).toList()),
-    const SizedBox(height:16),panel(Column(children:[Row(children:[Icon(Icons.language,color:muted),const SizedBox(width:12),Expanded(child:title('歌词语言')),Text('中文',style:TextStyle(color:muted))]),const Divider(height:24),Row(children:[Icon(Icons.schedule,color:muted),const SizedBox(width:12),Expanded(child:title('适用歌曲时长')),SizedBox(width:112,child:durationChoice(lyricDuration,(v){if(!taskActive)setState((){lyricDuration=v;scheduleDraft();});}))])])),
-    const SizedBox(height:18),primaryAction(pending!=null?'正在写歌词':activeMusic>0?'音乐创作中':'开始写歌词',pending!=null?()=>showTask():taskActive||!ready?null:()=>generateLyrics()),
-    const SizedBox(height:24),ValueListenableBuilder<TextEditingValue>(valueListenable:lyricOutput,builder:(c,v,_){
-      if(v.text.trim().isEmpty)return const SizedBox.shrink();
-      final content=showLyricTags?v.text:v.text.replaceAll(RegExp(r'^\[[^\]]+\]\s*',multiLine:true),'').trim();
-      return Column(children:[Icon(Icons.history_edu,color:accent,size:36),const SizedBox(height:8),Text(lyricTopic.text.isEmpty?'我的歌词':shortText(lyricTopic.text,24),textAlign:TextAlign.center,style:TextStyle(color:heading,fontSize:24,fontWeight:FontWeight.w700)),
-        const SizedBox(height:10),sectionLabel('歌词正文',trailing:TextButton(onPressed:()=>setState(()=>showLyricTags=!showLyricTags),child:Text(showLyricTags?'隐藏结构标签':'显示结构标签'))),
-        panel(Padding(padding:const EdgeInsets.all(14),child:SelectableText(content,textAlign:TextAlign.center,style:TextStyle(color:heading,fontSize:16,height:1.9)))),
-        const SizedBox(height:12),Wrap(spacing:8,children:[TextButton.icon(onPressed:taskActive?null:()async{final result=await editText('修改歌词',lyricOutput.text);if(result!=null&&mounted){lyricOutput.text=result;await saveDraft();}},icon:const Icon(Icons.edit_outlined),label:const Text('修改歌词')),TextButton.icon(onPressed:taskActive?null:()=>generateLyrics(),icon:const Icon(Icons.refresh),label:const Text('重新写一版')),TextButton.icon(onPressed:()async{await Clipboard.setData(ClipboardData(text:content));notify('歌词已复制');},icon:const Icon(Icons.copy),label:const Text('复制歌词'))]),
-        primaryAction('把它变成一首歌',taskActive?null:useLyrics),const SizedBox(height:8),Text('歌词已自动保存',style:TextStyle(fontSize:12,color:subtle))]);
-    })
+  Widget lyricGrid(List<String> values,int columns,String selected,String Function(String) label,ValueChanged<String> choose,{bool white=false})=>
+    LayoutBuilder(builder:(c,box)=>Wrap(spacing:8,runSpacing:8,children:[
+      for(final v in values)SizedBox(width:(box.maxWidth-8*(columns-1))/columns,child:Material(
+        color:v==selected?accent:white?Colors.white:tint,borderRadius:BorderRadius.circular(22),
+        child:InkWell(borderRadius:BorderRadius.circular(22),onTap:taskActive?null:(){FocusManager.instance.primaryFocus?.unfocus();choose(v);},
+          child:Padding(padding:const EdgeInsets.symmetric(vertical:9,horizontal:3),child:Text(label(v),textAlign:TextAlign.center,maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:14,color:v==selected?Colors.white:muted)))))
+      )
+    ]));
+  Widget lyricsPage()=>ListView(keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,padding:const EdgeInsets.fromLTRB(20,12,20,20),children:[
+    Row(children:[Expanded(child:Text('AI 写歌词',style:TextStyle(fontSize:27,fontWeight:FontWeight.w600,color:heading))),IconButton(tooltip:'歌词历史',onPressed:showLyricHistory,icon:Icon(Icons.history,color:accent,size:23))]),
+    const SizedBox(height:12),
+    Container(padding:const EdgeInsets.fromLTRB(16,12,14,12),decoration:BoxDecoration(borderRadius:BorderRadius.circular(18),gradient:const LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[Color(0xffe5d8f5),Color(0xfff1e9fa)])),child:Row(children:[
+      Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text('把心事，写成诗。',style:TextStyle(fontSize:20,fontWeight:FontWeight.w500,color:heading)),
+        const SizedBox(height:9),Text('那些说不出口的话，让歌词替你表达。',style:TextStyle(fontSize:11,color:muted))
+      ])),
+      const SizedBox(width:5),const SizedBox(width:72,height:76,child:CustomPaint(painter:_LyricPaperArt()))
+    ])),
+    const SizedBox(height:16),customLabel('你想写什么？'),
+    customCard(Column(crossAxisAlignment:CrossAxisAlignment.end,children:[
+      customField(lyricTopic,'一个故事、一段回忆、一个人，或者此刻的心情……',lines:5,limit:500,embedded:true,padding:const EdgeInsets.symmetric(vertical:8)),
+      ValueListenableBuilder<TextEditingValue>(valueListenable:lyricTopic,builder:(c,v,_)=>Padding(padding:const EdgeInsets.only(bottom:6),child:Text('${v.text.characters.length}/500',style:TextStyle(fontSize:12,color:subtle))))
+    ])),
+    const SizedBox(height:16),customLabel('歌词风格',trailing:Text('单选',style:TextStyle(color:subtle,fontSize:12))),
+    lyricGrid(lyricStyles,3,lyricStyle,lyricStyleLabel,(v)=>setState((){lyricStyle=v;scheduleDraft();})),
+    if(lyricStyle=='自定义')...[const SizedBox(height:8),customField(lyricCustom,'输入歌词风格',lines:1)],
+    const SizedBox(height:16),customLabel('情感表达'),
+    lyricGrid(['自动','温柔','思念','治愈','伤感','热血','快乐','释怀'],4,lyricEmotion,(v)=>v,(v)=>setState((){lyricEmotion=v;scheduleDraft();}),white:true),
+    const SizedBox(height:14),
+    customCard(Column(children:[
+      customOption(Icons.translate,'歌词语言','中文',()=>notify('当前歌词服务使用中文')),
+      customDivider(),
+      customOption(Icons.schedule,'适用歌曲时长',customDurationLabel(lyricDuration),taskActive?null:()=>customSelect<int>('适用歌曲时长',lyricDuration,[15,30,60,120,180,300],customDurationLabel,(v)=>setState((){lyricDuration=v;scheduleDraft();})))
+    ])),
+    const SizedBox(height:14),musePrimary(pending!=null?'查看创作进度':'开始写歌词',Icons.draw_outlined,pending!=null?()=>showTask():taskActive||!ready?null:()=>generateLyrics()),
+    ValueListenableBuilder<TextEditingValue>(valueListenable:lyricOutput,builder:(c,v,_)=>v.text.trim().isEmpty?const SizedBox.shrink():Center(child:customInlineAction('查看歌词作品',taskActive?null:showLyricResult)))
   ]);
+  Future<void> saveLyricResult()async{
+    if(lyricRecordId.isEmpty)lyricRecordId=DateTime.now().toIso8601String();
+    final existing=lyricHistory.where((v)=>(v['id']??v['created']).toString()==lyricRecordId).firstOrNull;
+    final record=<String,dynamic>{'id':lyricRecordId,'title':lyricTitle,'topic':lyricTopic.text,'style':lyricStyle,'custom':lyricCustom.text,'emotion':lyricEmotion,'duration':lyricDuration,'lyrics':lyricOutput.text};
+    if(existing==null){record['created']=DateTime.now().toIso8601String();lyricHistory.insert(0,record);}else{existing.addAll(record);}
+    await saveDraft();
+  }
+  Future<void> showLyricResult()async{
+    if(lyricResultOpen||lyricOutput.text.trim().isEmpty||!mounted)return;
+    lyricResultOpen=true;showLyricTags=false;
+    String? next;
+    try{
+      await Navigator.push<void>(context,MaterialPageRoute(builder:(ctx)=>StatefulBuilder(builder:(c,refresh){
+        final content=showLyricTags?lyricOutput.text:lyricOutput.text.replaceAll(RegExp(r'^\[[^\]]+\][ \t]*\n?',multiLine:true),'').trim();
+        final name=lyricTitle.trim().isNotEmpty?lyricTitle:lyricTopic.text.isEmpty?'我的歌词':shortText(lyricTopic.text,24);
+        Future<void> rename()async{
+          final v=await editText('歌词作品名称',name);
+          if(v!=null&&v.trim().isNotEmpty&&mounted){lyricTitle=shortText(v.trim(),60);await saveLyricResult();if(c.mounted)refresh((){});}
+        }
+        Future<void> modify()async{
+          final v=await editText('修改歌词',lyricOutput.text);
+          if(v!=null&&v.trim().isNotEmpty&&mounted){lyricOutput.text=v;await saveLyricResult();if(c.mounted)refresh((){});}
+        }
+        Future<void> copy()async{await Clipboard.setData(ClipboardData(text:content));if(mounted)notify('歌词已复制');}
+        return Scaffold(backgroundColor:pageBg,appBar:AppBar(backgroundColor:pageBg,surfaceTintColor:Colors.transparent,centerTitle:true,
+          leading:IconButton(onPressed:()=>Navigator.pop(c),icon:Icon(Icons.arrow_back_ios_new,color:accent,size:19)),
+          title:Text('歌词作品',style:TextStyle(color:heading,fontSize:18,fontWeight:FontWeight.w500)),
+          actions:[PopupMenuButton<String>(icon:Icon(Icons.more_horiz,color:accent),onSelected:(v){if(v=='rename'){unawaited(rename());}else if(v=='copy'){unawaited(copy());}else if(v=='edit'){unawaited(modify());}},itemBuilder:(c)=>const [
+            PopupMenuItem(value:'rename',child:Text('修改名称')),PopupMenuItem(value:'edit',child:Text('修改歌词')),PopupMenuItem(value:'copy',child:Text('复制歌词'))])]),
+          body:SafeArea(child:ListView(padding:const EdgeInsets.fromLTRB(20,14,20,24),children:[
+            Icon(Icons.draw_outlined,color:const Color(0xffa47adf),size:28),const SizedBox(height:10),
+            Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+              Flexible(child:Text(name,textAlign:TextAlign.center,style:TextStyle(fontSize:26,fontWeight:FontWeight.w600,color:heading))),
+              IconButton(tooltip:'修改名称',onPressed:rename,icon:Icon(Icons.edit_outlined,size:16,color:subtle))
+            ]),
+            Text(lyricStyleLabel(lyricStyle)+' · '+lyricEmotion,textAlign:TextAlign.center,style:TextStyle(color:muted,fontSize:14)),
+            const SizedBox(height:20),customLabel('歌词正文',trailing:customInlineAction(showLyricTags?'隐藏结构标签':'显示结构标签',()=>refresh(()=>showLyricTags=!showLyricTags))),
+            customCard(SizedBox(width:double.infinity,child:Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:12),child:SelectableText(content,textAlign:TextAlign.center,style:TextStyle(fontSize:16,height:2,color:heading))))),
+            const SizedBox(height:12),Row(children:[
+              Expanded(child:museActionCard('修改歌词',Icons.edit_outlined,taskActive?null:modify)),
+              const SizedBox(width:8),Expanded(child:museActionCard('重新写一版',Icons.refresh,taskActive?null:(){next='again';Navigator.pop(c);})),
+              const SizedBox(width:8),Expanded(child:museActionCard('复制歌词',Icons.copy_outlined,copy))
+            ]),
+            const SizedBox(height:12),
+            Material(color:accent,borderRadius:BorderRadius.circular(18),child:InkWell(borderRadius:BorderRadius.circular(18),onTap:taskActive?null:(){next='music';Navigator.pop(c);},child:Padding(padding:const EdgeInsets.symmetric(vertical:16,horizontal:8),child:Column(children:[
+              const Row(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(Icons.music_note_outlined,color:Colors.white,size:21),SizedBox(width:5),Text('把它变成一首歌',style:TextStyle(color:Colors.white,fontSize:17))]),
+              const SizedBox(height:6),Text('携带歌词与创作风格，进入音乐创作',textAlign:TextAlign.center,style:TextStyle(color:Colors.white.withValues(alpha:.8),fontSize:12))
+            ])))),
+            const SizedBox(height:14),if(prefs!=null&&lyricRecordId.isNotEmpty)savedNote('歌词已自动保存')
+          ])));
+      })));
+    }finally{lyricResultOpen=false;}
+    if(!mounted)return;
+    if(next=='again'){await generateLyrics();}else if(next=='music'){await useLyrics();}
+  }
   Future<String?> editText(String label,String initial)async{
     var value=initial;
     return showDialog<String>(context:context,builder:(c)=>AlertDialog(title:Text(label),content:TextFormField(initialValue:initial,maxLines:8,onChanged:(v)=>value=v),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('取消')),FilledButton(onPressed:()=>Navigator.pop(c,value),child:const Text('保存'))]));
@@ -1836,6 +1931,22 @@ class _CreationPulseArt extends CustomPainter{
   @override bool shouldRepaint(covariant _CreationPulseArt oldDelegate)=>phase!=oldDelegate.phase;
 }
 
+class _LyricPaperArt extends CustomPainter{
+  const _LyricPaperArt();
+  @override void paint(Canvas canvas,Size size){
+    final w=size.width,h=size.height;
+    canvas.drawCircle(Offset(w*.53,h*.51),w*.44,Paint()..color=const Color(0xffd9c6ef));
+    canvas.save();canvas.translate(w*.47,h*.49);canvas.rotate(.17);
+    final page=Rect.fromCenter(center:Offset.zero,width:w*.57,height:h*.79);
+    canvas.drawRRect(RRect.fromRectAndRadius(page,const Radius.circular(5)),Paint()..color=const Color(0xfffffcff));
+    final line=Paint()..color=const Color(0xffc6b0e2)..strokeWidth=1.4..strokeCap=StrokeCap.round;
+    for(var i=0;i<5;i++){final y=page.top+12+i*7;canvas.drawLine(Offset(page.left+8,y),Offset(page.right-8-i%2*5,y),line);}
+    canvas.restore();
+    canvas.drawPath(Path()..moveTo(w*.36,h*.75)..lineTo(w*.44,h*.58)..lineTo(w*.83,h*.25)..lineTo(w*.91,h*.35)..lineTo(w*.52,h*.69)..close(),Paint()..color=const Color(0xff976acb));
+    canvas.drawPath(Path()..moveTo(w*.36,h*.75)..lineTo(w*.44,h*.58)..lineTo(w*.52,h*.69)..close(),Paint()..color=const Color(0xff6841a2));
+  }
+  @override bool shouldRepaint(covariant _LyricPaperArt old)=>false;
+}
 class _VinylRecord extends StatefulWidget{
   final bool spinning;final Widget cover;
   const _VinylRecord({super.key,required this.spinning,required this.cover});
