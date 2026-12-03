@@ -228,6 +228,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     voice=['自动','男声','女声','男女合唱'].contains(v)?v as String:'自动';
     instrumental=d['instrumental']==true;
     previousLyrics=null;
+    inlineLyricNote='';
     aiLyricsSelected=!instrumental&&d['ai_lyrics_selected']==true;
     creationGroup=d['group_id']?.toString();
     templateMode=d['template_mode']==true;
@@ -250,7 +251,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         Expanded(child:TextField(controller:c,maxLines:null,expands:true,textAlignVertical:TextAlignVertical.top,style:TextStyle(color:heading,fontSize:16,height:1.85),decoration:editorDecoration('写下你的歌词……'))),
         TextButton.icon(onPressed:c.clear,icon:const Icon(Icons.delete_outline,size:17),label:const Text('清空歌词'),style:TextButton.styleFrom(foregroundColor:muted))
       ]))))));
-    if(mounted && value!=null) { setState((){if(value!=lyrics.text)aiLyricsSelected=false;lyrics.text=value;}); await saveDraft(); }
+    if(mounted && value!=null) { setState((){if(value!=lyrics.text){aiLyricsSelected=false;inlineLyricNote='';}lyrics.text=value;}); await saveDraft(); }
     await Future<void>.delayed(const Duration(milliseconds:350));
     c.dispose();
   }
@@ -324,7 +325,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if(!mounted)return;
     final messenger=ScaffoldMessenger.of(context);
     messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(SnackBar(content:const Text('还有一首作品正在创作中，请完成或取消后再开始。'),duration:const Duration(seconds:4),action:currentJob==null?null:SnackBarAction(label:'查看进度',onPressed:()=>unawaited(showTask()))));
+    messenger.showSnackBar(SnackBar(content:Text(inlineDraftWriting?'正在为你写词，写好后即可继续创作。':'还有一项创作正在进行，请完成或取消后再开始。'),duration:const Duration(seconds:4),action:currentJob==null?null:SnackBarAction(label:'查看进度',onPressed:()=>unawaited(showTask()))));
   }
   Future<void> persist() async {
     if (!await (prefs ?? await SharedPreferences.getInstance()).setString('works', jsonEncode(works))) { throw Exception('无法保存作品记录'); }
@@ -560,7 +561,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if(taskActive){notifyCreationBusy();return;}
     if(!ready){notify('正在准备创作，请稍后再试。');return;}
     if(instrumental)return;
-    if(templateMode&&(composeFirst||composedTopic!=themeTopic.text.trim()||composedId!=templateId)){if(!await prepareComposition())return;}
+    if(templateMode&&composeFirst){if(!await prepareComposition())return;}
+    if(templateMode&&selectedTemplate==null){notify('请先选择创作模板');return;}
     if(!mounted||taskActive||instrumental)return;
     final t=templateMode?selectedTemplate:null;
     final topic=templateMode?themeTopic.text.trim():prompt.text.trim();
@@ -1747,7 +1749,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         customCard(Column(children:[
           if(inlineDraftWriting)SizedBox(height:112,child:Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
             if(!inlineDraftRetry)...[
-              SizedBox(width:42,child:ClipRRect(borderRadius:BorderRadius.circular(8),child:LinearProgressIndicator(minHeight:3,color:accent,backgroundColor:tint))),
+              Semantics(label:'正在写词',child:MediaQuery.of(context).disableAnimations?Icon(Icons.graphic_eq,color:accent,size:28):SizedBox(height:30,child:FittedBox(fit:BoxFit.scaleDown,child:MuseWave(color:accent)))),
               const SizedBox(height:10),Text('正在为你写词',style:TextStyle(color:heading,fontSize:15,fontWeight:FontWeight.w600)),
               const SizedBox(height:5),Text('让文字，慢慢有了旋律。',style:TextStyle(color:muted,fontSize:12))
             ]else...[
@@ -1755,14 +1757,14 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
               const SizedBox(height:7),Text('连接暂时中断',style:TextStyle(color:heading,fontSize:15,fontWeight:FontWeight.w500)),
               TextButton(onPressed:resumePending,child:const Text('重新连接'))
             ]
-          ])))else customField(lyrics,aiLyricsSelected?'让 AI 为你的故事写词……':templateMode?'根据主题和模板生成专属歌词……':'写下自己的歌词，或者交给 AI……',lines:4,embedded:true,padding:const EdgeInsets.fromLTRB(0,7,0,9),onChanged:(_){if(aiLyricsSelected)setState(()=>aiLyricsSelected=false);scheduleDraft();}),
+          ])))else customField(lyrics,aiLyricsSelected?'让 AI 为你的故事写词……':templateMode?'根据主题和模板生成专属歌词……':'写下自己的歌词，或者交给 AI……',lines:4,embedded:true,padding:const EdgeInsets.fromLTRB(0,7,0,9),onChanged:(_){if(aiLyricsSelected||inlineLyricNote.isNotEmpty)setState((){aiLyricsSelected=false;inlineLyricNote='';});scheduleDraft();}),
           customDivider(),
           Row(children:[
             customInlineAction(inlineDraftWriting?'正在写词…':lyrics.text.trim().isEmpty?'AI 帮我写':'重新写一版',inlineDraftWriting?null:toggleAiLyrics,icon:Icons.auto_awesome_outlined),
             const Spacer(),customInlineAction('全屏编辑',taskActive?null:editLyrics)
           ]),
           if(!inlineDraftWriting&&inlineLyricNote.isNotEmpty)Padding(padding:const EdgeInsets.only(bottom:8),child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(inlineLyricNote=='歌词已写好'?Icons.check_circle_outline:Icons.info_outline,color:muted,size:15),const SizedBox(width:5),Flexible(child:Text(inlineLyricNote,style:TextStyle(color:muted,fontSize:12)))])),
-          if(previousLyrics!=null&&previousLyrics!.trim().isNotEmpty)customInlineAction('恢复上一版歌词',taskActive?null:(){setState((){final old=lyrics.text;lyrics.text=previousLyrics!;previousLyrics=old;aiLyricsSelected=false;});scheduleDraft();})
+          if(previousLyrics!=null&&previousLyrics!.trim().isNotEmpty)customInlineAction('恢复上一版歌词',taskActive?null:(){setState((){final old=lyrics.text;lyrics.text=previousLyrics!;previousLyrics=old;aiLyricsSelected=false;inlineLyricNote='已恢复上一版歌词';});scheduleDraft();})
         ])),
       ],
       const SizedBox(height:14),customLabel('演绎方式'),
