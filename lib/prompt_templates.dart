@@ -23,10 +23,10 @@ bool isNumberedPinyin(String value){
 String readableLyrics(Map<String,dynamic> row){
   for(final key in ['lyrics_zh','display_lyrics','original_lyrics','lyrics']){
     final original=(row[key]??'').toString().trim();
-    if(original.isNotEmpty&&!isNumberedPinyin(original))return original;
+    if(original.isNotEmpty&&RegExp(r'[\u3400-\u9fff]').hasMatch(original)&&!isNumberedPinyin(original))return original;
   }
   if(row.values.any((v)=>v is String&&isNumberedPinyin(v)))throw const FormatException('歌词模型返回了拼音，未取得中文原文，请检查歌词模型后重试');
-  throw const FormatException('歌词为空');
+  throw const FormatException('歌词模型未返回有效中文汉字原文');
 }
 PromptTemplate? matchTemplate(List<PromptTemplate> rows,String topic){
   if(rows.isEmpty)return null;
