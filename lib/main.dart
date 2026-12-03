@@ -70,7 +70,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   int lyricDuration=180;
   bool showingSettings=false;
   static const developmentSettings=bool.fromEnvironment('MUSE_DEV_SETTINGS',defaultValue:true);
-  String? completionId;
+  String? completionId,lyricCompletionId;
+  bool presentingLyricCompletion=false;
   bool get taskActive=>preparingTemplate||busy||submittingMusic||pending!=null||activeMusic>0;
   Map<String,dynamic>? get currentJob=>pending??musicJobs.where((j)=>!isTerminal(j)).firstOrNull;
   bool get appForeground=>WidgetsBinding.instance.lifecycleState==null||WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed;
@@ -248,7 +249,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         if(author.text.isEmpty)author.text=p.getString('author')??'';
         idea.text=p.getString('idea_draft')??'';
         try{final raw=p.getString('lyric_draft');if(raw!=null){final d=jsonDecode(raw) as Map;lyricTopic.text=d['topic']?.toString()??'';lyricCustom.text=d['custom']?.toString()??'';lyricOutput.text=d['lyrics']?.toString()??'';lyricTitle=d['title']?.toString()??'';lyricRecordId=d['record_id']?.toString()??'';final st=d['style'];if(st is String)lyricStyle=st;lyricEmotion=d['emotion']?.toString()??'自动';final du=d['duration'];if([15,30,60,120,180,300].contains(du))lyricDuration=du as int;}}catch(_){}
-        completionId=p.getString('unseen_completion');
+        completionId=p.getString('unseen_completion');lyricCompletionId=p.getString('unseen_lyric_completion');
         try{final f=p.getString('last_failure');if(f!=null)lastFailure=Map<String,dynamic>.from(jsonDecode(f) as Map);}catch(_){}
         ready=true;
       });
@@ -265,12 +266,12 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         final deferredId=handoff is Map?handoff['id']:null;
         for(final j in musicJobs.where((j)=>!isTerminal(j)&&j['id']!=deferredId).toList()){unawaited(monitorMusic(j));}
         if(pending!=null)unawaited(resumePending());
-        WidgetsBinding.instance.addPostFrameCallback((_)=>presentCompletion());
+        WidgetsBinding.instance.addPostFrameCallback((_){unawaited(presentCompletion());unawaited(presentLyricCompletion());});
       }
     } catch (e) { if (mounted) { setState(() => ready = true); notify('读取设置失败：$e'); } }
   }
   @override void didChangeAppLifecycleState(AppLifecycleState state){
-    if(state==AppLifecycleState.resumed){unawaited(presentCompletion());if(showingSettings)unawaited(refreshConnection());}
+    if(state==AppLifecycleState.resumed){unawaited(presentCompletion());unawaited(presentLyricCompletion());if(showingSettings)unawaited(refreshConnection());}
     if(state==AppLifecycleState.paused||state==AppLifecycleState.inactive){draftTimer?.cancel();unawaited(saveDraft());}
   }
   void openSettings(){
@@ -354,6 +355,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   }
   void updateJob(Map<String,dynamic> j,String message,{String? phase}){
     if(isTerminal(j)&&phase!=j['phase'])return;
+    if(j['phase']=='cancelling'&&['running','queued','submitting'].contains(phase))return;
     if(phase!=null)j['phase']=phase;
     j['message']=message;
     if(j['kind']=='lyrics')status=message;
@@ -365,6 +367,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if(j['kind']=='lyrics'){await clearPending();}
     else{await saveMusicJobs();}
     if(phase=='succeeded'&&mounted){lastFailure=null;await prefs?.remove('last_failure');}
+    if(phase=='cancelled'&&mounted&&!taskViewOpen)notify('已取消创作');
     if(phase=='failed'&&mounted){lastFailure=j;await prefs?.setString('last_failure',jsonEncode(j));if(!taskViewOpen&&appForeground)unawaited(showTask(j));}
   }
   Future<void> savePending(Map<String,dynamic> job) async{
@@ -666,8 +669,9 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if (!mounted||isTerminal(job)) return;
     if (result == null) throw Exception('等待时间较长，请继续获取原任务');
     if(isLyrics){
-      final value=result.firstOrNull?['lyrics'];
-      if(value is! String || value.trim().isEmpty) throw const FormatException('歌词为空');
+      String value;
+      try{value=readableLyrics(result.firstOrNull??<String,dynamic>{});}
+      on FormatException catch(e){await finishJob(job,'failed',e.message);return;}
       if(job['quick_music'] is Map){
         final seed=job['quick_music'] as Map;
         final music=musicJobs.where((j)=>j['id']==seed['id']).firstOrNull??quickMusicJob(job,value);
@@ -677,8 +681,10 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         return;
       }
       if(job['draft_lyrics']==true){previousLyrics=lyrics.text;lyrics.text=value;}else{lyricOutput.text=value;lyricTitle=shortText(job['description'].toString(),24);lyricRecordId=job['id'].toString();lyricHistory.insert(0,{'id':lyricRecordId,'title':lyricTitle,'topic':job['description'],'style':job['lyric_style']??'自动','custom':job['lyric_custom']??'','emotion':job['lyric_emotion']??'自动','duration':payload['duration'],'lyrics':value,'created':DateTime.now().toIso8601String()});}
-      await saveDraft();await finishJob(job,'succeeded','歌词已生成');
-      if(mounted&&!taskViewOpen)notify('歌词已生成');return;
+      await saveDraft();
+      if(job['draft_lyrics']!=true){lyricCompletionId=job['id'].toString();await prefs?.setString('unseen_lyric_completion',lyricCompletionId!);}
+      await finishJob(job,'succeeded','歌词已生成');
+      if(mounted&&!taskViewOpen){if(job['draft_lyrics']==true){notify('歌词已生成');}else{unawaited(presentLyricCompletion());}}return;
     }
     updateJob(job,'正在保存作品…',phase:'saving');
     final dir = await getApplicationDocumentsDirectory();
@@ -721,6 +727,17 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Map<String,dynamic>? resultWork(Map<String,dynamic> job){
     final id=(job['id']??'').toString().replaceAll(RegExp(r'[^a-zA-Z0-9_-]'),'_');
     return works.where((w)=>w['file'].toString().startsWith('task_${id}_')).firstOrNull;
+  }
+  Future<void> presentLyricCompletion()async{
+    if(!mounted||!appForeground||taskViewOpen||lyricResultOpen||presentingLyricCompletion||lyricCompletionId==null)return;
+    if(ModalRoute.of(context)?.isCurrent!=true){notify('歌词已生成，可在 AI 写歌词中查看');return;}
+    presentingLyricCompletion=true;
+    try{
+      if(lyricOutput.text.trim().isEmpty)return;
+      setState((){tab=2;showingSettings=false;customCreation=false;});
+      lyricCompletionId=null;await prefs?.remove('unseen_lyric_completion');
+      if(mounted)await showLyricResult();
+    }finally{presentingLyricCompletion=false;}
   }
   Future<void> presentCompletion()async{
     if(!mounted||!appForeground||taskViewOpen||completionId==null)return;
@@ -818,6 +835,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     Map<String,dynamic>? audition,exportWork;
     bool continueMusic=false,viewLyrics=false,editFailure=false,retryFailure=false,shareVideo=false,editResult=false;
     Map<String,dynamic>? failedJob;
+    bool terminalExitScheduled=false;
     taskViewOpen=true;
     try{
       await Navigator.of(context).push<void>(MaterialPageRoute(builder:(ctx)=>Scaffold(backgroundColor:pageBg,body:SafeArea(
@@ -830,6 +848,16 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           final active=lyricJob?pending==job&&!isTerminal(job):!isTerminal(job);
           final success=job['phase']=='succeeded';
           final result=success&&!lyricJob?resultWork(job):null;
+          if(!terminalExitScheduled&&(job['phase']=='cancelled'||(success&&lyricJob&&seed is! Map))){
+            terminalExitScheduled=true;
+            WidgetsBinding.instance.addPostFrameCallback((_){
+              if(!ctx.mounted||ModalRoute.of(ctx)?.isCurrent!=true){terminalExitScheduled=false;return;}
+              if(job['phase']=='cancelled'){notify('已取消创作');}
+              else if(job['draft_lyrics']==true){notify('歌词已生成');}
+              else{viewLyrics=true;}
+              Navigator.pop(ctx);
+            });
+          }
           if(result!=null)displayedId=job['id'].toString();
           final retry=active&&(lyricJob?!busy:job['phase']=='retry'&&!monitoring.contains(job));
           final cancelBusy=lyricJob?cancelling:cancellingMusic.contains(job);
@@ -880,7 +908,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
               const SizedBox(height:9),
               Text('无需停留在此页面，返回 App 后可查看创作结果。',textAlign:TextAlign.center,style:TextStyle(color:subtle,fontSize:12)),
               const SizedBox(height:12),
-              HoldToCancel(key:ValueKey(job['id']),enabled:!cancelBusy&&job['phase']!='saving'&&job['phase']!='cancelling'&&job['submitted']!=false,label:cancelBusy||job['phase']=='cancelling'?'正在取消…':'长按 5 秒取消创作',onCancel:(){if(lyricJob){if(pending==job)unawaited(cancelPending());}else{unawaited(cancelMusic(job));}}),
+              HoldToCancel(key:ValueKey(job['id']),enabled:!cancelBusy&&job['phase']!='saving'&&job['phase']!='cancelling'&&job['submitted']!=false,label:cancelBusy||job['phase']=='cancelling'?'正在取消…':'长按 3 秒取消创作',onCancel:(){if(lyricJob){if(pending==job)unawaited(cancelPending());}else{unawaited(cancelMusic(job));}}),
               if(retry&&(job['submitted']==true||isLegacyWindowsJob(job)))TextButton(onPressed:()=>lyricJob?discardMissing():discardMusicRecord(job),child:const Text('清除失效记录'))
             ]else if(result!=null)...[
               Row(mainAxisAlignment:MainAxisAlignment.center,children:[Flexible(child:Text(result['name'].toString(),textAlign:TextAlign.center,style:TextStyle(fontSize:26,fontWeight:FontWeight.w600,color:heading))),IconButton(tooltip:'编辑歌名',onPressed:()=>action('rename',result,context),icon:Icon(Icons.edit_outlined,color:subtle,size:17))]),
@@ -944,9 +972,10 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     }else if(continueMusic||viewLyrics){
       Navigator.of(context).popUntil((route)=>route.isFirst);
       setState((){tab=viewLyrics?2:0;customCreation=false;showingSettings=false;});
-      if(viewLyrics&&lyricOutput.text.trim().isNotEmpty)await showLyricResult();
+      if(viewLyrics&&lyricOutput.text.trim().isNotEmpty){lyricCompletionId=null;await prefs?.remove('unseen_lyric_completion');if(mounted)await showLyricResult();}
     }
     if(mounted&&completionId!=null&&displayedId==null)WidgetsBinding.instance.addPostFrameCallback((_)=>presentCompletion());
+    if(mounted&&lyricCompletionId!=null)WidgetsBinding.instance.addPostFrameCallback((_)=>presentLyricCompletion());
   }
   Future<void> cancelMusic(Map<String,dynamic> job)async{
     if(isTerminal(job)||cancellingMusic.contains(job))return;
@@ -959,7 +988,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       final state=await a.cancel(job['id'] as String);
       if(!isTerminal(job)){
         if(state=='cancelled')await finishJob(job,'cancelled','服务器已确认取消');
-        else if(state=='cancelling')updateJob(job,'正在停止服务器任务…',phase:'cancelling');
+        else if(state=='cancelling'){updateJob(job,'正在停止服务器任务…',phase:'cancelling');await saveMusicJobs();}
         if(!isTerminal(job)&&!monitoring.contains(job))unawaited(monitorMusic(job));
       }
     }catch(e){notify('无法确认取消：$e');}
@@ -983,8 +1012,12 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       a=jobApi(job);
       final state=await a.cancel(job['id'] as String);
       if(!mounted)return;
-      setState(()=>status=state=='cancelled'?'服务器已确认取消':state=='cancelling'?'正在停止服务器任务…':'任务已经结束，请获取结果');
-      if(!busy && pending==job) await resumePending();
+      if(!isTerminal(job)){
+        if(state=='cancelled'){await finishJob(job,'cancelled','服务器已确认取消');}
+        else if(state=='cancelling'){updateJob(job,'正在停止服务器任务…',phase:'cancelling');await savePending(job);}
+        else{updateJob(job,'任务已经结束，请获取结果');}
+      }
+      if(!busy&&pending==job&&!isTerminal(job))await resumePending();
     }catch(e){notify('无法确认取消：$e');}
     finally{a?.close();if(mounted)setState(()=>cancelling=false);}
   }
