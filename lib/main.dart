@@ -820,7 +820,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     Map<String,dynamic>? failedJob;
     taskViewOpen=true;
     try{
-      await showModalBottomSheet<void>(context:context,isScrollControlled:true,backgroundColor:pageBg,showDragHandle:false,builder:(ctx)=>SafeArea(
+      await Navigator.of(context).push<void>(MaterialPageRoute(builder:(ctx)=>Scaffold(backgroundColor:pageBg,body:SafeArea(
         child:StreamBuilder<int>(stream:Stream.periodic(const Duration(milliseconds:350),(v)=>v),builder:(c,s){
           final seed=original['quick_music'];
           final next=seed is Map&&pending!=original?musicJobs.where((j)=>j['id']==seed['id']).firstOrNull:null;
@@ -924,7 +924,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
             ],
           ]))));
         })
-      ));
+      ))));
     }finally{
       taskViewOpen=false;
       if(displayedId!=null)await acknowledgeCompletion(displayedId!);
@@ -2083,16 +2083,16 @@ class _ResultWaveArt extends CustomPainter{
 class _BrokenRecordArt extends CustomPainter{
   const _BrokenRecordArt();
   @override void paint(Canvas canvas,Size size){
-    final center=Offset(size.width/2,size.height/2),r=size.shortestSide*.34;
-    canvas.drawCircle(center,r*1.5,Paint()..shader=const RadialGradient(colors:[Color(0xffe3d5f7),Colors.transparent]).createShader(Rect.fromCircle(center:center,radius:r*1.5)));
+    final center=Offset(size.width/2,size.height*.47),r=size.shortestSide*.40;
+    canvas.drawCircle(center,r*1.48,Paint()..shader=const RadialGradient(colors:[Color(0x66e3d5f7),Color(0x00e3d5f7)]).createShader(Rect.fromCircle(center:center,radius:r*1.48)));
     canvas.drawOval(Rect.fromCenter(center:center+Offset(0,r*1.19),width:r*1.5,height:r*.15),Paint()..color=const Color(0xffe2daed));
     canvas.save();canvas.translate(center.dx,center.dy);
     final rect=Rect.fromCircle(center:Offset.zero,radius:r);
-    canvas.drawCircle(Offset.zero,r,Paint()..shader=const LinearGradient(colors:[Color(0xffad96cf),Color(0xff625078)]).createShader(rect));
+    canvas.drawCircle(Offset.zero,r,Paint()..shader=const LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[Color(0xffac96cf),Color(0xff625078)]).createShader(rect));
     for(var i=4;i<13;i++){canvas.drawCircle(Offset.zero,r*i/13,Paint()..style=PaintingStyle.stroke..color=Colors.white.withValues(alpha:.23));}
     canvas.drawCircle(Offset.zero,r*.32,Paint()..color=const Color(0xffd6c3ef));
     canvas.drawCircle(Offset.zero,r*.055,Paint()..color=const Color(0xff8063a8));
-    canvas.drawPath(Path()..moveTo(0,-r)..lineTo(-r*.13,-r*.60)..lineTo(r*.15,-r*.35)..lineTo(-r*.1,0)..lineTo(r*.14,r*.35)..lineTo(-r*.12,r*.7)..lineTo(0,r),Paint()..color=pale..strokeWidth=3..style=PaintingStyle.stroke..strokeJoin=StrokeJoin.round);
+    canvas.drawPath(Path()..moveTo(-r*.20,-r)..lineTo(-r*.25,-r*.60)..lineTo(r*.07,-r*.40)..lineTo(-r*.09,0)..lineTo(r*.18,r*.30)..lineTo(r*.02,r*.63)..lineTo(r*.21,r*.98),Paint()..color=pale..strokeWidth=3..style=PaintingStyle.stroke..strokeJoin=StrokeJoin.round);
     canvas.restore();
     final note=Paint()..color=const Color(0xffc6b3e2);
     for(final q in [center+Offset(r*1.20,-r*.53),center+Offset(-r*1.27,r*.45)]){
