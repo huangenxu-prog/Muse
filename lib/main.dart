@@ -1095,29 +1095,59 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   }
   String authorLabel(Map<String,dynamic> w){final a=(w['author']??'').toString().trim();return a.isEmpty?'未署名':a;}
   String clock(Duration d)=>'${d.inMinutes.toString().padLeft(2,'0')}:${(d.inSeconds%60).toString().padLeft(2,'0')}';
+  Future<void> showQueue()async{
+    await showModalBottomSheet<void>(context:context,showDragHandle:true,backgroundColor:pageBg,builder:(c)=>SafeArea(child:ListView(shrinkWrap:true,padding:const EdgeInsets.all(16),children:[
+      Text('播放队列',style:TextStyle(color:heading,fontSize:20,fontWeight:FontWeight.w500)),
+      for(final item in playbackQueue)ListTile(title:Text(item['name'].toString(),style:TextStyle(color:heading)),subtitle:Text(workVersion(item),style:TextStyle(color:muted)),trailing:Icon(item['file']==playing?Icons.graphic_eq:Icons.play_circle_outline,color:accent),onTap:(){Navigator.pop(c);if(item['file']!=playing)unawaited(play(item));})
+    ])));
+  }
   Future<void> showPlayer(Map<String,dynamic> w) async {
     if(playing!=w['file']) { unawaited(play(w)); }
     await Navigator.push<void>(context,MaterialPageRoute(builder:(ctx)=>Scaffold(
-      appBar:AppBar(title:const Text('正在播放'),actions:[IconButton(onPressed:()=>showShareVideo(currentTrack.value??w),icon:const Icon(Icons.share_outlined))]),
+      backgroundColor:pageBg,
+      appBar:AppBar(backgroundColor:pageBg,surfaceTintColor:Colors.transparent,centerTitle:true,
+        leading:IconButton(onPressed:()=>Navigator.pop(ctx),icon:Icon(Icons.keyboard_arrow_down,color:muted,size:24)),
+        title:Text('正在播放',style:TextStyle(color:muted,fontSize:17,fontWeight:FontWeight.w400)),
+        actions:[IconButton(onPressed:()=>showShareVideo(currentTrack.value??w),icon:Icon(Icons.share_outlined,color:accent))]),
       body:ValueListenableBuilder<Map<String,dynamic>?>(valueListenable:currentTrack,builder:(context,track,_){
         final item=track??w;
         final plain=(item['lyrics']??'').toString().replaceAll(RegExp(r'^\[[^\]]+\]\s*',multiLine:true),'').trim();
-        return SafeArea(child:Padding(padding:const EdgeInsets.all(22),child:Column(children:[
-          SizedBox(height:180,width:180,child:ClipOval(child:workCover(item))),const SizedBox(height:12),Text(item['name'].toString(),textAlign:TextAlign.center,style:TextStyle(fontSize:25,fontWeight:FontWeight.bold,color:heading)),
-          const SizedBox(height:5),Text(authorLabel(item),style:TextStyle(fontSize:14,color:muted)),const SizedBox(height:14),
-          Expanded(child:plain.isEmpty?Center(child:Text('纯音乐',style:TextStyle(color:muted))):SingleChildScrollView(key:ValueKey(item['file']),child:Padding(padding:const EdgeInsets.symmetric(vertical:16,horizontal:4),child:Text(plain,textAlign:TextAlign.center,style:TextStyle(fontSize:19,height:1.9,color:muted))))),
+        final lines=plain.split('\n').where((v)=>v.trim().isNotEmpty).take(3).join('\n');
+        return SafeArea(child:LayoutBuilder(builder:(c,box)=>ListView(padding:const EdgeInsets.fromLTRB(20,16,20,20),children:[
+          Center(child:StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,state){
+            final spinning=state.data?.playing==true&&state.data?.processingState!=ProcessingState.completed;
+            final diameter=math.min(box.maxWidth*.77,300.0);
+            return SizedBox(width:diameter,height:diameter,child:_VinylRecord(key:ValueKey(item['file']),spinning:spinning,cover:workCover(item,compact:true)));
+          })),
+          const SizedBox(height:22),
+          Text(item['name'].toString(),textAlign:TextAlign.center,style:TextStyle(fontSize:26,fontWeight:FontWeight.w600,color:heading)),
+          const SizedBox(height:7),Text(workVersion(item),textAlign:TextAlign.center,style:TextStyle(fontSize:14,color:muted)),
+          const SizedBox(height:25),
+          if(plain.isEmpty)Center(child:Text('纯音乐',style:TextStyle(color:muted)))else...[
+            Text(lines,textAlign:TextAlign.center,style:TextStyle(fontSize:15,height:1.9,color:muted)),
+            Center(child:customInlineAction('查看完整歌词',()=>showModalBottomSheet<void>(context:ctx,isScrollControlled:true,backgroundColor:pageBg,showDragHandle:true,builder:(c)=>SafeArea(child:ListView(shrinkWrap:true,padding:const EdgeInsets.all(24),children:[
+              Text(item['name'].toString(),textAlign:TextAlign.center,style:TextStyle(color:heading,fontSize:20,fontWeight:FontWeight.w500)),
+              const SizedBox(height:18),SelectableText(plain,textAlign:TextAlign.center,style:TextStyle(fontSize:17,height:2,color:heading))
+            ]))))),
+          ],
+          const SizedBox(height:10),
           StreamBuilder<Duration>(stream:player.positionStream,builder:(c,s){
             final total=player.duration??Duration.zero;
             final pos=s.data??Duration.zero;
-            return Column(children:[Slider(value:pos.inMilliseconds.clamp(0,total.inMilliseconds).toDouble(),max:math.max(1,total.inMilliseconds).toDouble(),onChanged:total>Duration.zero?(v)=>player.seek(Duration(milliseconds:v.toInt())):null),
-              Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[Text(clock(pos)),Text(clock(total))])]);
+            return Column(children:[
+              SliderTheme(data:SliderTheme.of(c).copyWith(activeTrackColor:accent,inactiveTrackColor:tint,thumbColor:accent,trackHeight:4,thumbShape:const RoundSliderThumbShape(enabledThumbRadius:6)),child:Slider(value:pos.inMilliseconds.clamp(0,total.inMilliseconds).toDouble(),max:math.max(1,total.inMilliseconds).toDouble(),onChanged:total>Duration.zero?(v)=>player.seek(Duration(milliseconds:v.toInt())):null)),
+              Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[Text(clock(pos),style:TextStyle(color:subtle,fontSize:12)),Text(clock(total),style:TextStyle(color:subtle,fontSize:12))])]);
           }),
-          StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,s)=>Row(mainAxisAlignment:MainAxisAlignment.center,children:[
-            IconButton(iconSize:32,onPressed:player.hasPrevious?()=>skip(false):null,icon:const Icon(Icons.skip_previous)),
-            IconButton(iconSize:60,color:accent,onPressed:()=>play(item),icon:Icon(s.data?.playing==true && s.data?.processingState!=ProcessingState.completed?Icons.pause_circle:Icons.play_circle)),
-            IconButton(iconSize:32,onPressed:player.hasNext?()=>skip(true):null,icon:const Icon(Icons.skip_next))
-          ])),
-          StatefulBuilder(builder:(c,update)=>DropdownButton<String>(value:playMode,items:['顺序播放','列表循环','随机播放','单曲循环'].map((v)=>DropdownMenuItem(value:v,child:Text(v))).toList(),onChanged:(v)async{if(v!=null){await setPlayMode(v);if(c.mounted)update((){});}}))
+          const SizedBox(height:10),
+          StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,s)=>Row(mainAxisAlignment:MainAxisAlignment.spaceEvenly,children:[
+            StatefulBuilder(builder:(c,update)=>IconButton(tooltip:playMode,onPressed:()async{
+              const modes=['顺序播放','列表循环','随机播放','单曲循环'];await setPlayMode(modes[(modes.indexOf(playMode)+1)%modes.length]);if(c.mounted)update((){});
+            },icon:Icon(playMode=='随机播放'?Icons.shuffle:playMode=='单曲循环'?Icons.repeat_one:Icons.repeat,color:muted,size:22))),
+            IconButton(onPressed:player.hasPrevious?()=>skip(false):null,icon:Icon(Icons.skip_previous_outlined,color:accent,size:28)),
+            SizedBox(width:66,height:66,child:IconButton.filled(style:IconButton.styleFrom(backgroundColor:accent,foregroundColor:Colors.white),onPressed:()=>play(item),icon:Icon(s.data?.playing==true&&s.data?.processingState!=ProcessingState.completed?Icons.pause_circle_outline:Icons.play_circle_outline,size:31))),
+            IconButton(onPressed:player.hasNext?()=>skip(true):null,icon:Icon(Icons.skip_next_outlined,color:accent,size:28)),
+            IconButton(tooltip:'播放队列',onPressed:showQueue,icon:Icon(Icons.queue_music,color:muted,size:22))
+          ]))
         ])));
       })
     )));
@@ -1485,47 +1515,101 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       if(value!=null&&mounted){setState((){templateMode=false;style=value;});await saveDraft();}
     }else if(type=='again'){await generate();}
   }
+  Widget musicBadge({double size=44})=>Container(width:size,height:size,alignment:Alignment.center,decoration:BoxDecoration(color:tint,borderRadius:BorderRadius.circular(12)),child:_MuseHomeIcon(icon:Icons.music_note_outlined,color:accent,size:22));
+  Widget versionPlay(Map<String,dynamic> w)=>StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,s)=>IconButton(
+    padding:EdgeInsets.zero,constraints:const BoxConstraints(minWidth:40,minHeight:44),onPressed:()=>play(w),
+    icon:Icon(playing==w['file']&&s.data?.playing==true&&s.data?.processingState!=ProcessingState.completed?Icons.pause_circle:Icons.play_circle,color:accent,size:24)));
+  Widget workMenu(Map<String,dynamic> w,{bool inDetail=false,ValueChanged<String>? onAction})=>Builder(builder:(anchor)=>PopupMenuButton<String>(
+    padding:EdgeInsets.zero,icon:Icon(Icons.more_vert,color:subtle,size:20),onSelected:(a){
+      if(onAction!=null){onAction(a);return;}
+      if(a=='versions'){unawaited(workDetails(w));}else{unawaited(action(a,w,anchor));}
+    },itemBuilder:(c)=>[
+      if(!inDetail)const PopupMenuItem(value:'versions',child:Text('作品详情')),
+      const PopupMenuItem(value:'detail',child:Text('播放与歌词')),const PopupMenuItem(value:'recreate',child:Text('再次创作')),const PopupMenuItem(value:'share_video',child:Text('分享作品')),const PopupMenuItem(value:'export',child:Text('导出作品')),const PopupMenuItem(value:'author',child:Text('修改署名')),const PopupMenuItem(value:'cover',child:Text('更换封面')),const PopupMenuItem(value:'lyrics',child:Text('导出歌词')),const PopupMenuItem(value:'rename',child:Text('重命名')),const PopupMenuItem(value:'delete',child:Text('删除作品'))
+    ]));
+  String workStyleLabel(Map<String,dynamic> w){
+    final d=w['draft'];
+    if(d is! Map)return '原始版本';
+    final v=(d['template_name']??d['style']??'自动').toString();
+    return v=='自动'?'自由风格':v=='自定义'?(d['custom']??v).toString():v;
+  }
   Future<void> workDetails(Map<String,dynamic> w)async{
     String? selected;var chosen=w;
     final versions=works.where((v)=>workGroup(v)==workGroup(w)).toList();
-    await showModalBottomSheet<void>(context:context,isScrollControlled:true,backgroundColor:pageBg,showDragHandle:true,builder:(c)=>StatefulBuilder(builder:(c,refresh)=>SafeArea(child:Padding(
-      padding:const EdgeInsets.fromLTRB(20,0,20,22),child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Center(child:Column(children:[GestureDetector(onTap:()async{await changeCover(chosen);if(c.mounted)refresh((){});},child:SizedBox(width:220,height:220,child:workCover(chosen))),const SizedBox(height:14),Text(chosen['name'].toString(),textAlign:TextAlign.center,style:TextStyle(fontSize:24,fontWeight:FontWeight.w700,color:heading)),const SizedBox(height:6),Text(authorLabel(chosen)+' · '+versions.length.toString()+' 种演绎',style:TextStyle(color:muted))])),const SizedBox(height:18),panel(Column(children:[for(final item in versions)ListTile(contentPadding:EdgeInsets.zero,leading:Icon(item==chosen?Icons.check_circle:Icons.music_note,color:accent),title:Text(workVersion(item)),subtitle:Text(workDuration(item)),onTap:()=>refresh(()=>chosen=item),trailing:IconButton(icon:Icon(Icons.play_circle,color:accent),onPressed:(){chosen=item;selected='detail';Navigator.pop(c);}))])),
-        const SizedBox(height:20),Text('换一种感觉，重新演绎',style:TextStyle(fontSize:18,fontWeight:FontWeight.w600,color:heading)),const SizedBox(height:12),
-        for(final pair in [[('换个声音','voice',Icons.mic_none),('换种风格','style',Icons.music_note_outlined)],[('修改歌词','lyrics',Icons.edit_note),('再生成一版','again',Icons.refresh)]])...[
+    if(versions.isEmpty)return;
+    final oldest=versions.last;
+    await Navigator.push<void>(context,MaterialPageRoute(builder:(route)=>StatefulBuilder(builder:(c,refresh)=>Scaffold(
+      backgroundColor:pageBg,
+      appBar:AppBar(backgroundColor:pageBg,surfaceTintColor:Colors.transparent,centerTitle:true,title:Text('作品详情',style:TextStyle(color:heading,fontSize:18,fontWeight:FontWeight.w500)),leading:IconButton(onPressed:()=>Navigator.pop(c),icon:Icon(Icons.arrow_back_ios_new,color:accent,size:19)),actions:[
+        workMenu(chosen,inDetail:true,onAction:(a){selected=a;Navigator.pop(c);})
+      ]),
+      body:SafeArea(child:ListView(padding:const EdgeInsets.fromLTRB(20,14,20,24),children:[
+        Center(child:LayoutBuilder(builder:(c,box)=>GestureDetector(onTap:()async{await changeCover(chosen);if(c.mounted)refresh((){});},child:SizedBox(width:math.min(box.maxWidth*.80,290.0),height:math.min(box.maxWidth*.80,290.0),child:workCover(chosen))))),
+        const SizedBox(height:20),
+        Text(chosen['name'].toString(),textAlign:TextAlign.center,style:TextStyle(fontSize:26,fontWeight:FontWeight.w600,color:heading)),
+        const SizedBox(height:7),Text('我的音乐作品 · ${versions.length} 种演绎',textAlign:TextAlign.center,style:TextStyle(color:muted,fontSize:14)),
+        const SizedBox(height:20),
+        customCard(Column(children:[
+          for(final item in versions)...[
+            if(item!=versions.first)customDivider(),
+            Padding(padding:const EdgeInsets.symmetric(vertical:12),child:Row(children:[
+              musicBadge(),const SizedBox(width:9),
+              Expanded(child:InkWell(onTap:()=>refresh(()=>chosen=item),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                Text(workVersion(item),style:TextStyle(color:heading,fontSize:15,fontWeight:FontWeight.w500),maxLines:2,overflow:TextOverflow.ellipsis),
+                const SizedBox(height:5),Text(workDuration(item)+(identical(item,oldest)?' · 初次创作':''),style:TextStyle(color:muted,fontSize:12))
+              ]))),
+              versionPlay(item),
+              workMenu(item,inDetail:true,onAction:(a){chosen=item;selected=a;Navigator.pop(c);})
+            ]))
+          ]
+        ])),
+        const SizedBox(height:16),Text('换一种感觉，重新演绎',style:TextStyle(fontSize:17,fontWeight:FontWeight.w500,color:heading)),const SizedBox(height:12),
+        for(final pair in [[('换个声音','voice',Icons.mic_none),('换种风格','style',Icons.music_note_outlined)],[('修改歌词','lyrics',Icons.edit_note_rounded),('再生成一版','again',Icons.refresh)]])...[
           Row(children:[for(var i=0;i<pair.length;i++)...[
             if(i>0)const SizedBox(width:8),
-            Expanded(child:OutlinedButton.icon(onPressed:taskActive||chosen['draft'] is! Map?null:(){selected=pair[i].$2;Navigator.pop(c);},icon:Icon(pair[i].$3,size:18),label:Text(pair[i].$1)))
+            Expanded(child:SizedBox(height:47,child:TextButton.icon(style:TextButton.styleFrom(backgroundColor:Colors.white,foregroundColor:heading,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(15))),onPressed:taskActive||chosen['draft'] is! Map?null:(){selected=pair[i].$2;Navigator.pop(c);},icon:Icon(pair[i].$3,color:accent,size:18),label:Text(pair[i].$1,style:const TextStyle(fontSize:14)))))
           ]]),const SizedBox(height:8)
         ],
-        Row(children:[Expanded(child:FilledButton.icon(onPressed:(){selected='share_video';Navigator.pop(c);},icon:const Icon(Icons.share_outlined),label:const Text('分享作品'))),const SizedBox(width:8),Expanded(child:OutlinedButton.icon(onPressed:(){selected='export';Navigator.pop(c);},icon:const Icon(Icons.download_outlined),label:const Text('导出歌曲')))])
-      ]))))));
+        Row(children:[Expanded(child:musePrimary('分享作品',Icons.share_outlined,(){selected='share_video';Navigator.pop(c);})),const SizedBox(width:8),Expanded(child:SizedBox(height:54,child:TextButton.icon(style:TextButton.styleFrom(backgroundColor:Colors.white,foregroundColor:accent,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),onPressed:(){selected='export';Navigator.pop(c);},icon:const Icon(Icons.download_outlined,size:19),label:const Text('导出歌曲',style:TextStyle(fontSize:16)))))]),
+      ]))
+    ))));
     if(!mounted||selected==null)return;
     if(['voice','style','lyrics','again'].contains(selected)){await versionAction(chosen,selected!);}
     else{await action(selected!,chosen,context);}
   }
-  Widget workRow(Map<String,dynamic> w,{bool grouped=false})=>Row(children:[
-    SizedBox(width:70,height:70,child:workCover(w,compact:true)),
-    const SizedBox(width:12),Expanded(child:InkWell(onTap:()=>workDetails(w),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      Text(grouped?workVersion(w):w['name'].toString(),maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(fontWeight:FontWeight.w600,color:heading)),
-      Text((grouped?authorLabel(w):workVersion(w))+' · '+workDuration(w),style:TextStyle(fontSize:12,color:muted))]))),
-    StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,s)=>IconButton(onPressed:()=>play(w),icon:Icon(playing==w['file']&&s.data?.playing==true&&s.data?.processingState!=ProcessingState.completed?Icons.pause_circle:Icons.play_circle,color:accent,size:30))),
-    Builder(builder:(anchor)=>PopupMenuButton<String>(onSelected:(a)=>a=='versions'?workDetails(w):action(a,w,anchor),itemBuilder:(c)=>const [
-      PopupMenuItem(value:'versions',child:Text('作品详情')),PopupMenuItem(value:'detail',child:Text('播放与歌词')),PopupMenuItem(value:'recreate',child:Text('再次创作')),PopupMenuItem(value:'share_video',child:Text('分享作品')),PopupMenuItem(value:'export',child:Text('导出作品')),PopupMenuItem(value:'author',child:Text('修改署名')),PopupMenuItem(value:'cover',child:Text('更换封面')),PopupMenuItem(value:'lyrics',child:Text('导出歌词')),PopupMenuItem(value:'rename',child:Text('重命名')),PopupMenuItem(value:'delete',child:Text('删除作品'))]))
+  Widget workRow(Map<String,dynamic> w,{int versions=1})=>Row(children:[
+    InkWell(onTap:()=>workDetails(w),child:SizedBox(width:72,height:72,child:workCover(w,compact:true))),
+    const SizedBox(width:10),Expanded(child:InkWell(onTap:()=>workDetails(w),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Text(w['name'].toString(),maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:16,fontWeight:FontWeight.w500,color:heading)),
+      const SizedBox(height:6),Text(workStyleLabel(w)+' · '+workDuration(w),maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:13,color:muted)),
+      if(versions>1)...[const SizedBox(height:6),Row(children:[Icon(Icons.layers_outlined,color:accent,size:15),const SizedBox(width:5),Text('$versions 个版本',style:TextStyle(color:accent,fontSize:12))])]
+    ]))),
+    versionPlay(w),workMenu(w)
   ]);
   Widget worksPage(){
     final groups=groupedWorks(works,search.text);
     return ListView(keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,padding:const EdgeInsets.all(20),children:[
-      Row(children:[Expanded(child:Text('我的作品',style:TextStyle(fontSize:27,fontWeight:FontWeight.bold,color:heading))),Text(works.length.toString()+' 首',style:TextStyle(color:muted,fontSize:13))]),
-      const SizedBox(height:7),Text('每一首歌，都记录着你的灵感。',style:TextStyle(color:subtle,fontSize:13)),const SizedBox(height:16),
-      TextField(controller:search,textInputAction:TextInputAction.search,onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),decoration:InputDecoration(prefixIcon:const Icon(Icons.search),hintText:'搜索歌曲名称',suffixIcon:search.text.isEmpty?null:IconButton(onPressed:search.clear,icon:const Icon(Icons.close)))),
+      Row(children:[Expanded(child:Text('我的作品',style:TextStyle(fontSize:27,fontWeight:FontWeight.w600,color:heading))),Text(groups.length==groupedWorks(works,'').length?'${groups.length} 首音乐':'${groupedWorks(works,'').length} 首音乐',style:TextStyle(color:muted,fontSize:14))]),
+      const SizedBox(height:12),Text('每一首歌，都记录着你的灵感。',style:TextStyle(color:subtle,fontSize:14)),const SizedBox(height:14),
+      TextField(controller:search,textInputAction:TextInputAction.search,onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),decoration:InputDecoration(isDense:true,contentPadding:const EdgeInsets.symmetric(vertical:12,horizontal:10),prefixIcon:Icon(Icons.search,color:subtle,size:20),hintText:'寻找你的作品',hintStyle:TextStyle(color:subtle,fontSize:14),suffixIcon:search.text.isEmpty?null:IconButton(onPressed:search.clear,icon:const Icon(Icons.close)))),
       const SizedBox(height:12),
       if(works.isEmpty)panel(Padding(padding:const EdgeInsets.symmetric(vertical:24),child:Column(children:[Icon(Icons.library_music_outlined,size:44,color:muted),const SizedBox(height:12),const Text('还没有作品'),TextButton(onPressed:()=>setState((){tab=0;customCreation=false;}),child:const Text('创作第一首音乐'))]))),
       if(works.isNotEmpty&&groups.isEmpty)panel(const Text('没有找到匹配的作品')),
-      for(final group in groups)Padding(padding:const EdgeInsets.only(bottom:12),child:panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        workRow(group.first),if(group.length>1)TextButton(onPressed:()=>workDetails(group.first),child:Text(group.length.toString()+' 个版本 · 查看全部'))
-      ])))
+      for(final group in groups)Padding(padding:const EdgeInsets.only(bottom:12),child:customCard(workRow(group.first,versions:group.length),padding:const EdgeInsets.symmetric(horizontal:12,vertical:13)))
     ]);
+  }
+  Widget miniPlayer(){
+    final w=works.where((w)=>w['file']==playing).firstOrNull;
+    if(w==null)return const SizedBox.shrink();
+    return Padding(padding:const EdgeInsets.fromLTRB(20,4,20,5),child:customCard(Row(children:[
+      Expanded(child:InkWell(onTap:()=>showPlayer(w),child:Row(children:[
+        musicBadge(size:40),const SizedBox(width:9),
+        Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text(w['name'].toString(),maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(color:heading,fontSize:15)),
+          const SizedBox(height:4),StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,s)=>Text(s.data?.playing==true&&s.data?.processingState!=ProcessingState.completed?'正在播放':'已暂停',style:TextStyle(color:muted,fontSize:12)))
+        ]))
+      ]))),versionPlay(w),IconButton(tooltip:'下一首',onPressed:player.hasNext?()=>skip(true):null,icon:Icon(Icons.skip_next_outlined,color:accent,size:22))
+    ]),padding:const EdgeInsets.symmetric(horizontal:12,vertical:9)));
   }
   Widget settingsPage()=>ListView(keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,padding:const EdgeInsets.all(20),children:[
     Text('设置',style:TextStyle(fontSize:27,fontWeight:FontWeight.bold,color:ink)),
@@ -1592,10 +1676,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       actions:[if(keyboardOpen)IconButton(tooltip:'收起键盘',onPressed:()=>FocusManager.instance.primaryFocus?.unfocus(),icon:Icon(Icons.keyboard_hide_outlined,color:accent)),if(developmentSettings&&!showingSettings)Padding(padding:const EdgeInsets.only(right:6),child:IconButton(tooltip:'设置',onPressed:openSettings,icon:Icon(Icons.settings_outlined,color:accent,size:22)))]),
     body:SafeArea(child:GestureDetector(behavior:HitTestBehavior.translucent,onTap:()=>FocusManager.instance.primaryFocus?.unfocus(),child:Column(children:[
       Expanded(child:showingSettings?settingsPage():IndexedStack(index:tab,children:[createPage(),worksPage(),lyricsPage()])),
-      if(!showingSettings&&tab==1&&!keyboardOpen&&playing!=null && works.any((w)=>w['file']==playing)) Padding(padding:const EdgeInsets.fromLTRB(16,4,16,4),child:panel(Row(children:[
-        Expanded(child:InkWell(onTap:()=>showPlayer(works.firstWhere((w)=>w['file']==playing)),child:Row(children:[Icon(Icons.music_note,color:accent),SizedBox(width:8),Expanded(child:Text(works.firstWhere((w)=>w['file']==playing)['name'].toString(),maxLines:1,overflow:TextOverflow.ellipsis))]))),
-        StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,s)=>IconButton(onPressed:()=>play(works.firstWhere((w)=>w['file']==playing)),icon:Icon(s.data?.playing==true && s.data?.processingState!=ProcessingState.completed?Icons.pause_circle:Icons.play_circle,color:accent)))
-      ])))
+      if(!showingSettings&&tab==1&&!keyboardOpen&&playing!=null)miniPlayer()
     ]))),
     bottomNavigationBar:keyboardOpen||showingSettings||(tab==0&&customCreation)?null:SafeArea(top:false,child:Padding(padding:const EdgeInsets.fromLTRB(20,3,20,5),
       child:ClipRRect(borderRadius:BorderRadius.circular(23),child:BackdropFilter(filter:ui.ImageFilter.blur(sigmaX:18,sigmaY:18),child:Material(color:Colors.white.withValues(alpha:.78),borderRadius:BorderRadius.circular(23),elevation:0,
@@ -1755,6 +1836,33 @@ class _CreationPulseArt extends CustomPainter{
   @override bool shouldRepaint(covariant _CreationPulseArt oldDelegate)=>phase!=oldDelegate.phase;
 }
 
+class _VinylRecord extends StatefulWidget{
+  final bool spinning;final Widget cover;
+  const _VinylRecord({super.key,required this.spinning,required this.cover});
+  @override State<_VinylRecord> createState()=>_VinylRecordState();
+}
+class _VinylRecordState extends State<_VinylRecord> with SingleTickerProviderStateMixin{
+  late final AnimationController turn=AnimationController(vsync:this,duration:const Duration(seconds:26));
+  @override void initState(){super.initState();if(widget.spinning)turn.repeat();}
+  @override void didUpdateWidget(covariant _VinylRecord old){super.didUpdateWidget(old);if(widget.spinning!=old.spinning){if(widget.spinning){turn.repeat();}else{turn.stop();}}}
+  @override Widget build(BuildContext context)=>RotationTransition(turns:turn,child:Stack(fit:StackFit.expand,alignment:Alignment.center,children:[
+    const CustomPaint(painter:_VinylArt()),
+    Center(child:FractionallySizedBox(widthFactor:.30,heightFactor:.30,child:ClipOval(child:widget.cover))),
+    const Center(child:CircleAvatar(radius:4,backgroundColor:Colors.white))
+  ]));
+  @override void dispose(){turn.dispose();super.dispose();}
+}
+class _VinylArt extends CustomPainter{
+  const _VinylArt();
+  @override void paint(Canvas canvas,Size size){
+    final c=size.center(Offset.zero),r=size.shortestSide/2;
+    canvas.drawCircle(c,r,Paint()..color=const Color(0xffece4f5));
+    canvas.drawCircle(c,r*.93,Paint()..shader=const RadialGradient(colors:[Color(0xff2d2147),Color(0xff514066)]).createShader(Rect.fromCircle(center:c,radius:r)));
+    final p=Paint()..color=const Color(0xff9a81b7).withValues(alpha:.17)..style=PaintingStyle.stroke..strokeWidth=.85;
+    for(var i=9;i<=30;i++){canvas.drawCircle(c,r*.91*i/30,p);}
+  }
+  @override bool shouldRepaint(covariant _VinylArt old)=>false;
+}
 class _WorkCover extends StatelessWidget{
   final String name,author;
   final bool compact;
