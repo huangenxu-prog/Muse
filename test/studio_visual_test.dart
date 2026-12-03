@@ -148,6 +148,25 @@ void main(){
     await tester.pumpAndSettle();
     expect(find.text('正在播放'),findsOneWidget);
     await capture(tester,root,'05-player');
+    await reveal(tester,find.text('查看完整歌词'));
+    await tester.tap(find.text('查看完整歌词'));
+    await tester.pumpAndSettle();
+    expect(find.text('完整歌词'),findsOneWidget);
+    expect(find.text('返回播放'),findsOneWidget);
+    await tester.drag(find.byType(ListView).last,const Offset(0,-700));
+    await tester.pumpAndSettle();
+    expect(find.text('返回播放').hitTestable(),findsOneWidget);
+    await capture(tester,root,'05-full-lyrics');
+    await tester.tap(find.text('返回播放'));
+    await tester.pumpAndSettle();
+    expect(find.text('正在播放'),findsOneWidget);
+    expect(find.text('完整歌词'),findsNothing);
+    await reveal(tester,find.text('查看完整歌词'));
+    await tester.tap(find.text('查看完整歌词'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('关闭歌词'));
+    await tester.pumpAndSettle();
+    expect(find.text('正在播放'),findsOneWidget);
     await closeRoute(tester);
     studio.setState((){
       studio.tab=2;studio.lyricTopic.text='夏夜的海风';studio.lyricStyle='style0';studio.lyricEmotion='释怀';studio.lyricDuration=180;
