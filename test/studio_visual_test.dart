@@ -98,6 +98,42 @@ void main(){
     PathProviderPlatform.instance=originalPaths;
     messenger.setMockMethodCallHandler(MuseMedia.channel,null);
   });
+  testWidgets('lyric history retains all outcomes and completion requires acknowledgement',(tester)async{
+    final (root,studio)=await mountStudio(tester);
+    for(final phase in ['succeeded','failed','cancelled']){
+      final job=<String,dynamic>{'id':'lyric-$phase','kind':'lyrics','phase':phase,'description':'测试歌词 $phase','created':'2026-12-03T12:00:00','payload':{'prompt':'测试歌词','duration':60},if(phase=='succeeded')'history_lyrics':sampleLyrics};
+      studio.upsertLyricAttempt(job);
+      studio.upsertLyricAttempt(job);
+    }
+    expect(studio.lyricHistory.length,3);
+    await studio.persistLyricHistory();
+    unawaited(studio.showLyricHistory() as Future<void>);
+    await tester.pumpAndSettle();
+    expect(find.text('歌词历史'),findsOneWidget);
+    expect(find.text('已完成'),findsOneWidget);
+    expect(find.text('创作失败'),findsOneWidget);
+    expect(find.text('已取消'),findsOneWidget);
+    expect(find.text('再次创作'),findsWidgets);
+    final delete=find.byTooltip('删除记录').first;
+    await tester.ensureVisible(delete);await tester.tap(delete);await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));await tester.pumpAndSettle();
+    expect(studio.lyricHistory.length,2);
+    expect(find.text('已取消'),findsNothing);
+    await closeRoute(tester);
+    studio.lyricCompletionId='lyric-succeeded';
+    unawaited(studio.presentLyricCompletion() as Future<void>);
+    await tester.pumpAndSettle();
+    expect(find.text('歌词创作完成'),findsOneWidget);
+    await capture(tester,root,'06-lyrics-completion');
+    await tester.pump(const Duration(seconds:8));
+    expect(find.text('歌词创作完成'),findsOneWidget);
+    await tester.tap(find.text('查看歌词'));await tester.pumpAndSettle();
+    expect(find.text('歌词作品'),findsOneWidget);
+    expect(studio.lyricCompletionId,isNull);
+    await closeRoute(tester);
+    expect(tester.takeException(),isNull);
+    await finishStudio(tester);
+  });
   testWidgets('production homepage, template and free form, works, detail, lyrics render without overflow',(tester)async{
     final (root,studio)=await mountStudio(tester);
     expect(find.text('寻找一点灵感'),findsOneWidget);
