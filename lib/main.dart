@@ -110,6 +110,10 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   int lastSavedSecond=-1;
   String? previousLyrics;
   bool aiLyricsSelected=false;
+  bool inlineLyricStarting=false;
+  String inlineLyricNote='';
+  bool get inlineDraftWriting=>inlineLyricStarting||(pending?['inline_draft']==true&&!isTerminal(pending!));
+  bool get inlineDraftRetry=>pending?['inline_draft']==true&&pending?['phase']=='retry'&&!busy;
   final prompt = TextEditingController(), lyrics = TextEditingController(),
     custom = TextEditingController(), address = TextEditingController(), remoteAddress=TextEditingController(),
     token = TextEditingController();
@@ -438,6 +442,14 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     else{await saveMusicJobs();}
     if(phase=='succeeded'&&mounted){lastFailure=null;await prefs?.remove('last_failure');}
     if(phase=='cancelled'&&mounted&&!taskViewOpen)notify('已取消创作');
+    if(j['inline_draft']==true&&mounted){
+      if(phase=='failed'||phase=='cancelled'||phase=='discarded'){
+        final note=phase=='failed'?friendlyCreationError(message,fallback:'这次歌词没有写好，请再试一次。'):phase=='cancelled'?'已取消写词':'已移除写词记录';
+        setState(()=>inlineLyricNote=note);
+        if(phase=='failed'&&(tab!=0||!customCreation||showingSettings))notify(note);
+        return;
+      }
+    }
     if(phase=='failed'&&mounted){lastFailure=j;await prefs?.setString('last_failure',jsonEncode(j));if(!taskViewOpen&&appForeground){if(ModalRoute.of(context)?.isCurrent==true){unawaited(showTask(j));}else{notify('这次创作未完成，可在创作记录中查看。');}}}
   }
   Future<void> savePending(Map<String,dynamic> job) async{
@@ -546,6 +558,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   }
   Future<void> draftLyricAction({bool composeFirst=false})async{
     if(taskActive){notifyCreationBusy();return;}
+    if(!ready){notify('正在准备创作，请稍后再试。');return;}
+    if(instrumental)return;
     if(templateMode&&(composeFirst||composedTopic!=themeTopic.text.trim()||composedId!=templateId)){if(!await prepareComposition())return;}
     if(!mounted||taskActive||instrumental)return;
     final t=templateMode?selectedTemplate:null;
@@ -558,8 +572,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   void toggleAiLyrics(){
     if(taskActive){notifyCreationBusy();return;}
     if(instrumental)return;
-    setState(()=>aiLyricsSelected=!aiLyricsSelected);
-    scheduleDraft();
+    unawaited(HapticFeedback.selectionClick());
+    unawaited(draftLyricAction());
   }
   Future<void> startCustom()async{
     if(taskActive){notifyCreationBusy();return;}
@@ -670,7 +684,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('重新生成歌词？'),content:const Text('新歌词写好后会显示新版本，原来的歌词仍在历史中。'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('取消')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('重新生成'))]));
       if(yes!=true||!mounted||taskActive)return;
     }
-    setState((){busy=true;writingLyrics=true;status='正在创作歌词…';});
+    setState((){busy=true;writingLyrics=true;inlineLyricStarting=draftRequest!=null;if(inlineLyricStarting)inlineLyricNote='';status='正在创作歌词…';});
     AceApi? a;
     try{
       a=api();
@@ -678,16 +692,16 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       final lyricBase=lt==null?(lyricStyle=='自定义'?lyricCustom.text.trim():lyricStyle=='自动'?'':lyricStyle):templateLyricStyle(lt,{'lyrics':lt['lyrics']});
       final payload=draftRequest??(historyRetry?['payload'] is Map?Map<String,dynamic>.from(historyRetry!['payload'] as Map):null)??<String,dynamic>{'prompt':shortText((quick?['description']??lyricTopic.text.trim()).toString(),500),'style':shortText(quick!=null?(quick['lyric_style']??'').toString():lyricBase+(lyricEmotion=='自动'?'':'；情绪：'+lyricEmotion),500),'duration':quick!=null?(quick['draft'] as Map)['duration']:lyricDuration,'voice':quick!=null?(quick['draft'] as Map)['voice']??'自动':'自动'};
       await saveConnection();
-      final job=<String,dynamic>{'id':newRequestId(),'submitted':false,'server':serverAddress,'lan_host':localTlsHost,'server_generation':museServerGeneration,'kind':'lyrics','created':DateTime.now().toIso8601String(),'payload':payload,'description':payload['prompt'],'phase':'submitting','message':'正在准备创作…',if(quick!=null)'quick_music':quick,if(draftRequest!=null)'draft_lyrics':true,'lyric_style':lyricStyle,'lyric_emotion':lyricEmotion,'lyric_custom':lyricCustom.text,if(historyRetry!=null)'retry_of':historyId(historyRetry) else if(quick==null&&draftRequest==null&&lyricRecordId.isNotEmpty&&lyricHistory.any((v)=>historyId(v)==lyricRecordId&&v['topic']==lyricTopic.text.trim()))'retry_of':lyricRecordId};
+      final job=<String,dynamic>{'id':newRequestId(),'submitted':false,'server':serverAddress,'lan_host':localTlsHost,'server_generation':museServerGeneration,'kind':'lyrics','created':DateTime.now().toIso8601String(),'payload':payload,'description':payload['prompt'],'phase':'submitting','message':'正在准备创作…',if(quick!=null)'quick_music':quick,if(draftRequest!=null)'draft_lyrics':true,if(draftRequest!=null)'inline_draft':true,'lyric_style':lyricStyle,'lyric_emotion':lyricEmotion,'lyric_custom':lyricCustom.text,if(historyRetry!=null)'retry_of':historyId(historyRetry) else if(quick==null&&draftRequest==null&&lyricRecordId.isNotEmpty&&lyricHistory.any((v)=>historyId(v)==lyricRecordId&&v['topic']==lyricTopic.text.trim()))'retry_of':lyricRecordId};
       await savePending(job);
-      if(mounted){setState((){});unawaited(showTask(job));}
+      if(mounted){setState((){});if(job['inline_draft']!=true)unawaited(showTask(job));}
       await submitIntent(a,job);
       if(mounted)await collect(a,job);
     }catch(e){
       if(e is AceRequestError&&[401,403,409,422,429].contains(e.code)&&pending?['submitted']==false){final job=pending;if(job!=null)await finishJob(job,'failed',friendlyCreationError(e,fallback:'这次歌词没有写好，请再试一次。'));}
       if(mounted){setState(()=>status=pending==null?friendlyCreationError(e,fallback:'这次歌词没有写好，请再试一次。'):'创作记录已保留，请重新连接查看进度。');if(pending!=null)updateJob(pending!,status,phase:'retry');}
-      if(mounted&&pending==null&&!taskViewOpen)notify(status);
-    }finally{a?.close();if(mounted)setState((){busy=false;writingLyrics=false;});}
+      if(mounted&&pending==null&&!taskViewOpen){if(draftRequest!=null){setState(()=>inlineLyricNote=status);}else{notify(status);}}
+    }finally{a?.close();if(mounted)setState((){busy=false;writingLyrics=false;inlineLyricStarting=false;});}
   }
   Future<void> useLyrics({VoidCallback? onAccepted})async{
     final value=lyricOutput.text.trim();
@@ -772,7 +786,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       await collect(a,job);
     } catch(e) {
       if(e is AceRequestError&&[401,403,409,422,429].contains(e.code)&&job['submitted']==false)await finishJob(job,'failed',friendlyCreationError(e,fallback:'这次歌词没有写好，请再试一次。'));
-      if (mounted) setState(() => status = pending == null ? friendlyCreationError(e) : '创作记录已保留，请重新连接查看进度。');
+      if (mounted) {setState(() => status = pending == null ? friendlyCreationError(e) : '创作记录已保留，请重新连接查看进度。');if(pending==job)updateJob(job,status,phase:'retry');}
     } finally { a?.close(); if(mounted) setState(() {busy = false;writingLyrics=false;}); }
   }
   Future<void> clearPending() async {
@@ -826,6 +840,11 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       }
       if(job['draft_lyrics']==true){previousLyrics=lyrics.text;lyrics.text=value;aiLyricsSelected=false;}else{lyricOutput.text=value;lyricTitle=shortText(job['description'].toString(),24);lyricRecordId=job['id'].toString();}
       await saveDraft();
+      if(job['inline_draft']==true){
+        await finishJob(job,'succeeded','歌词已生成');
+        if(mounted){setState(()=>inlineLyricNote='歌词已写好');if(appForeground){unawaited(HapticFeedback.lightImpact());if(tab!=0||!customCreation||showingSettings)notify('歌词已写好，并为你保存。');}}
+        return;
+      }
       lyricCompletionId=job['id'].toString();await prefs?.setString('unseen_lyric_completion',lyricCompletionId!);
       await finishJob(job,'succeeded','歌词已生成');
       if(mounted&&!taskViewOpen)unawaited(presentLyricCompletion());return;
@@ -1566,7 +1585,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   // Custom creation uses its own compact form controls, leaving other pages unchanged.
   Widget customField(TextEditingController controller,String hint,{int lines=3,int? limit,EdgeInsets padding=const EdgeInsets.all(13),bool embedded=false,ValueChanged<String>? onChanged}) =>
     TextField(controller:controller,onChanged:onChanged,minLines:lines,maxLines:lines,maxLength:limit,
-      enabled:!taskActive,onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),
+      enabled:!taskActive||(inlineDraftWriting&&(controller==songName||controller==author)),onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),
       textInputAction:lines>1?TextInputAction.newline:TextInputAction.done,
       onSubmitted:(_)=>FocusManager.instance.primaryFocus?.unfocus(),
       style:TextStyle(fontSize:15,height:1.55,color:ink),
@@ -1586,7 +1605,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     Semantics(button:true,selected:selected,child:Material(color:selected?accent:mode?Colors.transparent:tint,
       borderRadius:BorderRadius.circular(mode?12:24),child:InkWell(
         borderRadius:BorderRadius.circular(mode?12:24),
-        onTap:tap==null?null:(){FocusManager.instance.primaryFocus?.unfocus();tap();},
+        onTap:tap==null?null:(){FocusManager.instance.primaryFocus?.unfocus();if(!selected)unawaited(HapticFeedback.selectionClick());tap();},
         child:Padding(padding:EdgeInsets.symmetric(vertical:mode?9:8,horizontal:3),
           child:Center(child:Text(label,style:TextStyle(fontSize:14,fontWeight:selected?FontWeight.w600:FontWeight.w400,color:selected?Colors.white:muted)))))));
   Widget customInlineAction(String label,VoidCallback? tap,{IconData? icon})=>TextButton(
@@ -1614,15 +1633,15 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     border:OutlineInputBorder(borderRadius:BorderRadius.circular(18),borderSide:BorderSide.none),
     enabledBorder:OutlineInputBorder(borderRadius:BorderRadius.circular(18),borderSide:const BorderSide(color:Color(0xffeee9f4))),
     focusedBorder:OutlineInputBorder(borderRadius:BorderRadius.circular(18),borderSide:const BorderSide(color:Color(0xffbda5e1),width:1)));
-  Future<void> customSelect<T>(String label,T value,List<T> values,String Function(T) display,ValueChanged<T> onChange)async {
-    if(taskActive)return;
+  Future<void> customSelect<T>(String label,T value,List<T> values,String Function(T) display,ValueChanged<T> onChange,{bool allowInline=false})async {
+    if(taskActive&&!(allowInline&&inlineDraftWriting))return;
     FocusManager.instance.primaryFocus?.unfocus();
     final next=await showModalBottomSheet<T>(context:context,isScrollControlled:true,showDragHandle:true,backgroundColor:pageBg,
       builder:(c)=>SafeArea(child:ListView(shrinkWrap:true,padding:const EdgeInsets.fromLTRB(20,0,20,12),children:[
         sheetHeading(label),
         for(final v in values)sheetChoice(display(v),v==value,()=>Navigator.pop(c,v))
       ])));
-    if(next!=null&&mounted&&!taskActive)onChange(next);
+    if(next!=null&&mounted&&(!taskActive||(allowInline&&inlineDraftWriting))){if(next!=value)unawaited(HapticFeedback.selectionClick());onChange(next);}
   }
   String customDurationLabel(int v)=>v<60?'$v 秒':'${v~/60} 分钟';
   Widget customOption(IconData icon,String label,String value,VoidCallback? tap)=>InkWell(
@@ -1630,7 +1649,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       padding:const EdgeInsets.symmetric(vertical:13,horizontal:1),child:Row(children:[
         _MuseHomeIcon(icon:icon,color:muted,size:19),const SizedBox(width:10),
         Expanded(child:Text(label,style:TextStyle(fontSize:16,fontWeight:FontWeight.w500,color:heading))),
-        Text(value,style:TextStyle(fontSize:15,fontWeight:FontWeight.w500,color:muted)),const SizedBox(width:7),
+        Flexible(child:Text(value,maxLines:1,overflow:TextOverflow.ellipsis,textAlign:TextAlign.right,style:TextStyle(fontSize:15,fontWeight:FontWeight.w500,color:muted))),const SizedBox(width:7),
         Icon(Icons.chevron_right,color:subtle,size:18)
       ])));
   Widget customDivider()=>const Divider(height:1,thickness:0.7,color:Color(0xffeee8f3));
@@ -1726,23 +1745,33 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       ])),
       if(!instrumental)...[
         customCard(Column(children:[
-          customField(lyrics,aiLyricsSelected?'让 AI 为你的故事写词……':templateMode?'根据主题和模板生成专属歌词……':'写下自己的歌词，或者交给 AI……',lines:4,embedded:true,padding:const EdgeInsets.fromLTRB(0,7,0,9),onChanged:(_){if(aiLyricsSelected)setState(()=>aiLyricsSelected=false);scheduleDraft();}),
+          if(inlineDraftWriting)SizedBox(height:112,child:Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
+            if(!inlineDraftRetry)...[
+              SizedBox(width:42,child:ClipRRect(borderRadius:BorderRadius.circular(8),child:LinearProgressIndicator(minHeight:3,color:accent,backgroundColor:tint))),
+              const SizedBox(height:10),Text('正在为你写词',style:TextStyle(color:heading,fontSize:15,fontWeight:FontWeight.w600)),
+              const SizedBox(height:5),Text('让文字，慢慢有了旋律。',style:TextStyle(color:muted,fontSize:12))
+            ]else...[
+              Icon(Icons.cloud_off_outlined,color:muted,size:22),
+              const SizedBox(height:7),Text('连接暂时中断',style:TextStyle(color:heading,fontSize:15,fontWeight:FontWeight.w500)),
+              TextButton(onPressed:resumePending,child:const Text('重新连接'))
+            ]
+          ])))else customField(lyrics,aiLyricsSelected?'让 AI 为你的故事写词……':templateMode?'根据主题和模板生成专属歌词……':'写下自己的歌词，或者交给 AI……',lines:4,embedded:true,padding:const EdgeInsets.fromLTRB(0,7,0,9),onChanged:(_){if(aiLyricsSelected)setState(()=>aiLyricsSelected=false);scheduleDraft();}),
           customDivider(),
           Row(children:[
-            customInlineAction(aiLyricsSelected?'已选 AI 写词':'AI 帮我写',toggleAiLyrics,icon:aiLyricsSelected?Icons.check_circle_outline:Icons.auto_awesome_outlined),
+            customInlineAction(inlineDraftWriting?'正在写词…':lyrics.text.trim().isEmpty?'AI 帮我写':'重新写一版',inlineDraftWriting?null:toggleAiLyrics,icon:Icons.auto_awesome_outlined),
             const Spacer(),customInlineAction('全屏编辑',taskActive?null:editLyrics)
           ]),
-          if(aiLyricsSelected)Padding(padding:const EdgeInsets.only(bottom:8),child:Text(lyrics.text.trim().isEmpty?'继续选择声音和时长，开始创作后为你写词。':'开始创作后为你写一版新词，暂时保留当前歌词。',style:TextStyle(color:subtle,fontSize:12))),
+          if(!inlineDraftWriting&&inlineLyricNote.isNotEmpty)Padding(padding:const EdgeInsets.only(bottom:8),child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(inlineLyricNote=='歌词已写好'?Icons.check_circle_outline:Icons.info_outline,color:muted,size:15),const SizedBox(width:5),Flexible(child:Text(inlineLyricNote,style:TextStyle(color:muted,fontSize:12)))])),
           if(previousLyrics!=null&&previousLyrics!.trim().isNotEmpty)customInlineAction('恢复上一版歌词',taskActive?null:(){setState((){final old=lyrics.text;lyrics.text=previousLyrics!;previousLyrics=old;aiLyricsSelected=false;});scheduleDraft();})
         ])),
       ],
       const SizedBox(height:14),customLabel('演绎方式'),
       customCard(Column(children:[
         if(!instrumental)...[
-          customOption(Icons.mic_none,'演唱声音',voice,taskActive?null:()=>customSelect<String>('演唱声音',voice,['自动','男声','女声','男女合唱'],(v)=>v,(v)=>setState((){voice=v;scheduleDraft();}))),
+          customOption(Icons.mic_none,'演唱声音',voice,taskActive&&!inlineDraftWriting?null:()=>customSelect<String>('演唱声音',voice,['自动','男声','女声','男女合唱'],(v)=>v,(v)=>setState((){voice=v;scheduleDraft();}),allowInline:true)),
           customDivider()
         ],
-        customOption(Icons.schedule,'歌曲时长',customDurationLabel(duration),taskActive?null:()=>customSelect<int>('歌曲时长',duration,[15,30,60,120,180,300],customDurationLabel,(v)=>setState((){duration=v;scheduleDraft();})))
+        customOption(Icons.schedule,'歌曲时长',customDurationLabel(duration),taskActive&&!inlineDraftWriting?null:()=>customSelect<int>('歌曲时长',duration,[15,30,60,120,180,300],customDurationLabel,(v)=>setState((){duration=v;scheduleDraft();}),allowInline:true))
       ])),
       const SizedBox(height:8),
       Theme(data:Theme.of(context).copyWith(dividerColor:Colors.transparent),child:ExpansionTile(
@@ -1777,7 +1806,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     LayoutBuilder(builder:(c,box)=>Wrap(spacing:8,runSpacing:8,children:[
       for(final v in values)SizedBox(width:(box.maxWidth-8*(columns-1))/columns,child:Material(
         color:v==selected?accent:white?Colors.white:tint,borderRadius:BorderRadius.circular(22),
-        child:InkWell(borderRadius:BorderRadius.circular(22),onTap:taskActive?null:(){FocusManager.instance.primaryFocus?.unfocus();choose(v);},
+        child:InkWell(borderRadius:BorderRadius.circular(22),onTap:taskActive?null:(){FocusManager.instance.primaryFocus?.unfocus();if(v!=selected)unawaited(HapticFeedback.selectionClick());choose(v);},
           child:Padding(padding:const EdgeInsets.symmetric(vertical:9,horizontal:3),child:Text(label(v),textAlign:TextAlign.center,maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:14,fontWeight:v==selected?FontWeight.w600:FontWeight.w400,color:v==selected?Colors.white:muted)))))
       )
     ]));
