@@ -823,7 +823,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         if (failures >= 3) rethrow;
         if (mounted) updateJob(job,'连接暂时中断，正在重试…');
       }
-      await Future<void>.delayed(Duration(seconds:failures == 0 ? 3 : 8));
+      await Future<void>.delayed(Duration(seconds:failures > 0 ? 8 : (isLyrics ? 1 : 3)));
     }
     if (!mounted||isTerminal(job)) return;
     if (result == null) throw Exception('等待时间有点长，请重新连接查看进度');
