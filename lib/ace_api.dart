@@ -71,6 +71,23 @@ class AceApi {
   Future<Map<String,dynamic>> engineHealth() async=>Map<String,dynamic>.from(await _request('/health',null,const Duration(seconds:15)) as Map);
   Future<Map<String,dynamic>> engineStats() async=>Map<String,dynamic>.from(await _request('/v1/muse/stats') as Map);
   Future<bool> supportsGateway() async { final data=await _request('/health'); return data is Map && data['gateway']==true && data['idempotent_submit']==true; }
+  Future<Map<String,dynamic>> promptTemplates({bool brief=false}) async {
+    final raw=await _request('/v1/muse/prompt-templates?brief='+brief.toString(),null,const Duration(seconds:15));
+    if(raw is! Map || raw['version']!=1 || raw['templates'] is! List) throw const FormatException('不支持的模板库格式');
+    final rows=raw['templates'] as List;
+    final ids=<String>{};
+    for(final row in rows){
+      if(row is! Map || row['id'] is! String || (row['id'] as String).isEmpty || !ids.add(row['id'] as String) || row['name'] is! String || row['scene'] is! String || row['tags'] is! List || (!brief && (row['caption'] is! String || row['lyrics'] is! String || row['default_scene'] is! String || row['tips'] is! List))) throw const FormatException('模板数据不完整');
+    }
+    if(raw['count']!=rows.length)throw const FormatException('模板数量不一致');
+    return Map<String,dynamic>.from(raw);
+  }
+  Future<Map<String,dynamic>> compose({required String style,required String topic,String? mood}) async {
+    if(style.isEmpty||topic.runes.length>100||(mood?.runes.length??0)>100)throw const FormatException('主题或情绪描述超过100字');
+    final raw=await _request('/v1/muse/compose',{'style':style,'topic':topic,if(mood!=null&&mood.isNotEmpty)'mood':mood},const Duration(seconds:30));
+    if(raw is! Map||raw['style']!=style||raw['caption'] is! String||raw['lyrics'] is! String||raw['notice'] is! String||raw['tips'] is! List)throw const FormatException('补全结果不完整');
+    return Map<String,dynamic>.from(raw);
+  }
   Future<String> submitLyrics(Map<String,dynamic> payload) async {
     final data=await _request('/v1/muse/lyrics_task',payload);
     if(data is! Map || data['task_id'] is! String) throw const FormatException('未收到歌词任务编号');
