@@ -797,7 +797,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   });
   Widget resultWave(Map<String,dynamic> w)=>FutureBuilder<List<double>>(future:realSamples(w),builder:(c,s){
     if(s.data==null||s.data!.isEmpty)return const SizedBox.shrink();
-    return Padding(padding:const EdgeInsets.symmetric(vertical:12),child:SizedBox(height:35,width:double.infinity,child:CustomPaint(painter:_ResultWaveArt(s.data!))));
+    return Padding(padding:const EdgeInsets.symmetric(vertical:12),child:SizedBox(height:35,width:double.infinity,child:CustomPaint(key:const ValueKey('completed-audio-waveform'),painter:_ResultWaveArt(s.data!))));
   });
   Widget musePrimary(String label,IconData icon,VoidCallback? tap)=>SizedBox(width:double.infinity,height:54,child:FilledButton.icon(
     style:FilledButton.styleFrom(backgroundColor:accent,foregroundColor:Colors.white,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),
