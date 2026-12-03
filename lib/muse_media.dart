@@ -104,7 +104,14 @@ class _ShareVideoState extends State<ShareVideoPage>{
       final file=await (widget.renderVideo??renderVideo)(posterKey,widget.file,start,length);
       if(mounted)setState(()=>generatedVideo=file);
     }catch(e){if(mounted)setState(()=>error='视频生成失败：$e');}
-    finally{if(mounted)setState((){busy=false;cleanPoster=false;});}
+    finally{
+      if(mounted){
+        setState((){busy=false;cleanPoster=false;});
+        WidgetsBinding.instance.addPostFrameCallback((_){
+          if(mounted&&scroll.hasClients&&!busy)scroll.jumpTo(scroll.position.maxScrollExtent);
+        });
+      }
+    }
   }
   Future<void> shareGenerated()async{
     final file=generatedVideo;
