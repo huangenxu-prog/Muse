@@ -4,7 +4,30 @@ List<PromptTemplate> templateRows(Map<String,dynamic> data)=>(data['templates'] 
 String displayStyle(String value){
   final cleaned=value.replaceAll(RegExp(r'\s*[（(]已验证[）)]'), '').trim();
   if(!RegExp(r'[\u3400-\u9fff]').hasMatch(cleaned))return cleaned;
-  return cleaned.replaceFirst(RegExp(r'\s+[A-Za-z][A-Za-z0-9 /&+._-]*
+  return cleaned.replaceFirst(RegExp(r'\s+[A-Za-z][A-Za-z0-9 /&+._-]*$'),'').trim();
+}
+String templateName(PromptTemplate item)=>displayStyle(item['name'].toString());
+String templateDescription(PromptTemplate item,String topic,Map<String,dynamic> composition){
+  final zh=(composition['caption_zh']??item['caption_zh']??'').toString().trim();
+  if(zh.isNotEmpty&&RegExp(r'[\u3400-\u9fff]').hasMatch(zh))return zh;
+  final tags=(item['tags'] as List? ?? []).map((v)=>v.toString()).where((v)=>RegExp(r'[\u3400-\u9fff]').hasMatch(v)).join('、');
+  final scene=(item['scene']??'').toString();
+  return '以「$topic」为创作主题，采用${templateName(item)}风格。'+(tags.isNotEmpty?'音乐特点：$tags。':RegExp(r'[\u3400-\u9fff]').hasMatch(scene)?'适合表达：$scene。':'');
+}
+bool isNumberedPinyin(String value){
+  final plain=value.replaceAll(RegExp(r'\[[^\]\n]+\]'),'');
+  final words=RegExp(r'\b[a-zA-ZüÜvV]+[1-5]\b').allMatches(plain).length;
+  final han=RegExp(r'[\u3400-\u9fff]').allMatches(plain).length;
+  return words>=4&&words>han;
+}
+String readableLyrics(Map<String,dynamic> row){
+  for(final key in ['lyrics_zh','display_lyrics','original_lyrics','lyrics']){
+    final original=(row[key]??'').toString().trim();
+    if(original.isNotEmpty&&!isNumberedPinyin(original))return original;
+  }
+  if(row.values.any((v)=>v is String&&isNumberedPinyin(v)))throw const FormatException('歌词模型返回了拼音，未取得中文原文，请检查歌词模型后重试');
+  throw const FormatException('歌词为空');
+}
 PromptTemplate? matchTemplate(List<PromptTemplate> rows,String topic){
   if(rows.isEmpty)return null;
   final normalized=topic.toLowerCase();
