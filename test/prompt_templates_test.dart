@@ -5,6 +5,26 @@ import 'package:http/testing.dart';
 import 'package:muse/ace_api.dart';
 import 'package:muse/prompt_templates.dart';
 void main(){
+  test('reader lyrics hide technical markers and optionally translate song sections',(){
+    const raw='[Intro - Filtered Female Vocal]\n[zh] 城市的灯火\n[Verse 1]\n装进旧背包\n[Chorus]\n夏夜的海风';
+    final plain=lyricsForReading(raw);
+    expect(plain,contains('城市的灯火'));
+    expect(plain,isNot(contains('Filtered')));
+    expect(plain,isNot(contains('[zh]')));
+    expect(plain,isNot(contains('[Chorus]')));
+    final sections=lyricsForReading(raw,sections:true);
+    expect(sections,contains('【前奏】'));
+    expect(sections,contains('【主歌1】'));
+    expect(sections,contains('【副歌】'));
+    expect(sections,isNot(contains('Filtered')));
+    expect(raw,contains('[Chorus]'));
+  });
+  test('creation errors are readable without exposing raw technical details',(){
+    expect(friendlyCreationError(Exception('SocketException: connection refused')),contains('检查网络'));
+    expect(friendlyCreationError(Exception('歌词模型返回了拼音')),contains('中文歌词'));
+    expect(friendlyCreationError(Exception('traceback token abc')),isNot(contains('traceback')));
+  });
+
   final row=<String,dynamic>{'id':'new-style','name':'民谣','scene':'故乡、旅途','tags':['木吉他'],'default_scene':'warm','caption':'Folk guitar. {scene}','lyrics':'[Verse]\n示例','tips':['原创']};
   test('dynamic id, cache and skeleton',(){
     expect(matchTemplate([{'id':'other','name':'电子','scene':'派对','tags':[]},row],'回到故乡')?['id'],'new-style');
