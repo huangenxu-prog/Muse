@@ -160,6 +160,7 @@ void main(){
     await tester.pump();
     await tester.pump(const Duration(milliseconds:450));
     expect(find.text('正在创作你的音乐'),findsOneWidget);
+    expect(find.byType(BottomSheet),findsNothing,reason:'Approved creation routes must be full-screen, not a bottom sheet');
     expect(find.text('歌词创作'),findsOneWidget);
     await capture(tester,root,'03-generating');
     await reveal(tester,find.text('后台创作'));
@@ -172,6 +173,7 @@ void main(){
     await tester.pump();
     await tester.pump(const Duration(milliseconds:450));
     expect(find.text('属于你的音乐，诞生了。'),findsOneWidget);
+    expect(find.byType(BottomSheet),findsNothing,reason:'Approved creation routes must be full-screen, not a bottom sheet');
     await capture(tester,root,'04-completed');
     await reveal(tester,find.text('分享作品').last);
     await tester.pump();
@@ -181,6 +183,7 @@ void main(){
     await tester.pump();
     await tester.pump(const Duration(milliseconds:450));
     expect(find.text('灵感，偶尔也会走神。'),findsOneWidget);
+    expect(find.byType(BottomSheet),findsNothing,reason:'Approved creation routes must be full-screen, not a bottom sheet');
     await capture(tester,root,'08-failed');
     await reveal(tester,find.text('调整创作内容'));
     await tester.pump();
