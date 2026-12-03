@@ -27,7 +27,7 @@ class ManagerTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,"任务运行中"):m.save_models({})
             api.assert_not_called()
     def test_foreign_status_not_marked_ready(self):
-        with patch.object(m,"owned_plist",return_value=False),patch.object(m,"loaded",return_value=False),patch.object(m,"port_free",return_value=False),patch.object(m,"read_key",return_value=(Path("key"),"test")),patch.object(m,"caddy_reachable",return_value=False),patch.object(m,"local_api",return_value={"status":"ok","service":"ACE-Step API"}):
+        with patch.object(m,"owned_plist",return_value=False),patch.object(m,"loaded",return_value=False),patch.object(m,"port_free",return_value=False),patch.object(m,"read_key",return_value=(Path("key"),"test")),patch.object(m,"caddy_reachable",return_value=False),patch.object(m,"caddy_status",return_value={}),patch.object(m,"local_api",return_value={"status":"ok","service":"ACE-Step API"}):
             result=m.status({"key":"key"})
             self.assertFalse(result["health"])
             self.assertFalse(result["managed"])
@@ -76,8 +76,34 @@ class ManagerTests(unittest.TestCase):
             key=root/"key";key.write_text("b"*64);key.chmod(0o600)
             with patch.object(m,"HOME",Path(d)),patch.object(m,"port_free",return_value=False),patch.object(m,"local_api",return_value={"gateway":True}),patch.object(m,"runctl") as ctl:
                 reply=m.detect({"root":str(root),"python":sys.executable,"key":str(key)})
-                self.assertEqual(reply["detected"]["adminKeyFile"],str(admin))
+                self.assertEqual(reply["detected"]["adminKeyFile"],str(admin.resolve()))
                 self.assertNotIn("a"*64,json.dumps(reply))
                 ctl.assert_not_called()
+
+    def test_caddy_matches_only_listener_ancestor(self):
+        with patch.object(m,"caddy_listener_pids",return_value={100}),patch.object(m,"process_ancestors",return_value={100,50}),patch.object(m,"caddy_agent_labels",return_value=["local.caddy","other.caddy"]),patch.object(m,"caddy_agent_pid",side_effect=[50,99]):
+            info=m.caddy_status({})
+            self.assertEqual(info["caddyLabel"],"local.caddy")
+            self.assertTrue(info["caddyRestartable"])
+    def test_caddy_ambiguous_service_refuses_restart(self):
+        with patch.object(m,"caddy_listener_pids",return_value={100}),patch.object(m,"process_ancestors",return_value={100,50}),patch.object(m,"caddy_agent_labels",return_value=["a.caddy","b.caddy"]),patch.object(m,"caddy_agent_pid",side_effect=[50,100]):
+            info=m.caddy_status({})
+            self.assertFalse(info["caddyRestartable"])
+        with patch.object(m,"caddy_status",return_value=info),patch.object(m,"runctl") as ctl:
+            with self.assertRaisesRegex(RuntimeError,"拒绝重启"):m.restart_caddy({})
+            ctl.assert_not_called()
+    def test_caddy_restart_blocks_busy_gateway(self):
+        info={"caddyRestartable":True,"caddyLabel":"local.caddy","caddyPid":100}
+        with patch.object(m,"caddy_status",return_value=info),patch.object(m,"port_free",return_value=False),patch.object(m,"configured_admin",return_value="test"),patch.object(m,"local_api",return_value={"active":True}),patch.object(m,"runctl") as ctl:
+            with self.assertRaisesRegex(RuntimeError,"任务进行中"):m.restart_caddy({})
+            ctl.assert_not_called()
+    def test_caddy_restart_preserves_agent_and_confirms_new_pid(self):
+        from unittest.mock import MagicMock
+        old={"caddyRestartable":True,"caddyLabel":"local.caddy","caddyPid":100}
+        new={**old,"caddyPid":101}
+        with patch.object(m,"caddy_status",side_effect=[old,old,new]),patch.object(m,"port_free",return_value=True),patch.object(m,"runctl",return_value=MagicMock(returncode=0)) as ctl,patch.object(m,"caddy_reachable",return_value=True),patch.object(m,"tls_check",return_value={"message":"鉴权验证通过"}):
+            result=m.restart_caddy({"cert":"root.crt"})
+            self.assertTrue(result["caddyTLSVerified"])
+            ctl.assert_called_once_with("kickstart","-k",m.DOMAIN+"/local.caddy")
 
 if __name__=="__main__":unittest.main()

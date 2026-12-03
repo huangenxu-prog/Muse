@@ -14,6 +14,12 @@ struct Reply: Decodable {
     var busy: Bool?
     var adminUnavailable: Bool?
     var caddyReachable: Bool?
+    var caddyRunning: Bool?
+    var caddyRestartable: Bool?
+    var caddyLabel: String?
+    var caddyPid: Int?
+    var caddyMessage: String?
+    var caddyTLSVerified: Bool?
     var logText: String?
     var detected: [String:String]?
     var jobs: [String:Int]?
@@ -103,9 +109,11 @@ struct Settings: Codable {
                 if !stopped.ok { note = stopped.message ?? "停止失败"; working = false; return }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
+            if action == "restartCaddy" { tlsResult = nil }
             let result = await execute(action == "restart" ? "start" : action, edits: action == "saveModels" ? engine : nil)
             note = result.message ?? (result.ok ? "操作成功" : "操作失败")
             if action == "tls" { tlsResult = result.ok }
+            if action == "restartCaddy" { tlsResult = result.caddyTLSVerified }
             if action == "logs" { logText = result.logText ?? note }
             if action == "detect", let found = result.detected {
                 if let p = found["root"] { settings.root = p }
@@ -198,7 +206,7 @@ struct Settings: Codable {
         .alert("确认服务操作",isPresented:Binding(get:{confirm != nil},set:{if !$0 {confirm=nil}})) {
             Button("取消",role:.cancel){confirm=nil}
             Button("确认",role:.destructive){if let a=confirm {vm.perform(a)};confirm=nil}
-        } message: {Text("停止或重启可能中断当前创作。仅控制本管理器创建的后台服务。")}
+        } message: {Text(confirm == "restartCaddy" ? "Caddy 重启会短暂中断 HTTPS，保持现有证书和配置不变。创作任务进行中将拒绝重启。" : "停止或重启可能中断当前创作。仅控制本管理器创建的后台服务。")}
     }
     var sidebar: some View {
         VStack(alignment:.leading,spacing:12) {
@@ -232,7 +240,7 @@ struct Settings: Codable {
             }.padding(.leading,8)
             Divider()
             Text("Apple Silicon").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.leading,8)
-            Text("MUSE Server 0.1.2").font(.caption2).foregroundStyle(.secondary).padding(.leading,8)
+            Text("MUSE Server 0.1.3").font(.caption2).foregroundStyle(.secondary).padding(.leading,8)
         }.padding(18).frame(width:205).frame(maxHeight:.infinity).background(.regularMaterial)
     }
     func surface<Content:View>(@ViewBuilder _ content:()->Content)->some View {
@@ -309,10 +317,20 @@ struct Settings: Codable {
             surface {
                 VStack(alignment:.leading,spacing:12) {
                     HStack{
-                        section("HTTPS 安全连接","独立 Caddy 服务 · 8443")
+                        section("Caddy 安全网关","独立 HTTPS 服务 · 8443")
                         Spacer()
                         Label(vm.status.caddyReachable==true ? "端口可达":"未确认",systemImage:"lock.shield").font(.caption)
                             .foregroundStyle(vm.status.caddyReachable==true ? Color.green:Color.secondary)
+                    }
+                    Text(vm.status.caddyMessage ?? "正在识别 Caddy 服务").font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Text("Caddy 进程").foregroundStyle(.secondary)
+                        Spacer()
+                        Text(vm.status.caddyRunning == true ? "运行中" : "未确认").font(.callout)
+                        if let pid=vm.status.caddyPid {Text("PID "+String(pid)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)}
+                    }
+                    if let label=vm.status.caddyLabel {
+                        Text(label).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
                     }
                     Divider()
                     HStack {
@@ -320,8 +338,12 @@ struct Settings: Codable {
                         Spacer()
                         Text(vm.tlsResult==true ? "上次检测通过":vm.tlsResult==false ? "上次检测未通过":"尚未检测").font(.callout)
                     }
-                    Button("验证 HTTPS 与鉴权"){vm.perform("tls")}.disabled(vm.working || vm.settings.cert.isEmpty)
-                    Text(vm.settings.cert.isEmpty ? "请在服务设置选择现有 root.crt。":"仅验证内网 Caddy，不修改证书或配置。").font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Button {confirm="restartCaddy"} label:{Label("重启 Caddy",systemImage:"arrow.clockwise")}.buttonStyle(.borderedProminent).tint(purple)
+                            .disabled(vm.working || vm.status.caddyRestartable != true || vm.status.busy == true)
+                        Button("验证 HTTPS 与鉴权"){vm.perform("tls")}.disabled(vm.working || vm.settings.cert.isEmpty)
+                    }
+                    Text(vm.settings.cert.isEmpty ? "请在服务设置选择现有 root.crt；重启不会更换证书。":"重启及检测均复用现有 Caddy 配置，不修改证书。").font(.caption).foregroundStyle(.secondary)
                 }
             }
         }

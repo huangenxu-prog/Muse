@@ -71,6 +71,110 @@ def caddy_reachable(c):
     except (OSError,ValueError):
         return False
 
+def command_output(*args):
+    try:
+        result=subprocess.run(args,capture_output=True,text=True,timeout=3)
+        return result.stdout if result.returncode==0 else ""
+    except (OSError,subprocess.TimeoutExpired):return ""
+
+def caddy_listener_pids():
+    # lsof only examines TCP listeners; never collect command arguments or environment.
+    output=command_output("/usr/sbin/lsof","-nP","-iTCP:8443","-sTCP:LISTEN","-Fp")
+    pids=set()
+    for line in output.splitlines():
+        if re.fullmatch(r"p[0-9]+",line):
+            pid=int(line[1:])
+            comm=command_output("/bin/ps","-p",str(pid),"-o","comm=").strip()
+            if Path(comm).name.lower()=="caddy":pids.add(pid)
+    return pids
+
+def process_ancestors(pid):
+    result={pid}
+    for _ in range(8):
+        value=command_output("/bin/ps","-p",str(pid),"-o","ppid=").strip()
+        if not value.isdigit():break
+        pid=int(value)
+        if pid<=1 or pid in result:break
+        result.add(pid)
+    return result
+
+def caddy_agent_labels():
+    labels=set()
+    for f in sorted((HOME/"Library"/"LaunchAgents").glob("*.plist")):
+        try:
+            if f.is_symlink() or not f.is_file() or f.stat().st_size>262144:continue
+            p=plistlib.loads(f.read_bytes())
+            label=p.get("Label","")
+            if not isinstance(label,str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,200}",label):continue
+            args=p.get("ProgramArguments",[])
+            program=p.get("Program") or (args[0] if isinstance(args,list) and args else "")
+            if "caddy" in label.lower() or (isinstance(program,str) and Path(program).name.lower()=="caddy"):
+                labels.add(label)
+        except (OSError,ValueError,TypeError,AttributeError):continue
+    return sorted(labels)[:20]
+
+def caddy_agent_pid(label):
+    try:
+        result=runctl("print",DOMAIN+"/"+label)
+        if result.returncode:return None
+        # Do not return launchctl output: it can contain the configured API key.
+        match=re.search(r"(?m)^\s*pid = ([0-9]+)\s*$",result.stdout)
+        return int(match.group(1)) if match else None
+    except (OSError,subprocess.TimeoutExpired):return None
+
+def caddy_status(c):
+    listeners=caddy_listener_pids()
+    info={"caddyRunning":bool(listeners),"caddyRestartable":False}
+    if not listeners:
+        info["caddyMessage"]="未识别到 Caddy 的 8443 监听进程"
+        return info
+    ancestors=set()
+    for pid in listeners:ancestors.update(process_ancestors(pid))
+    matches=[]
+    for label in caddy_agent_labels():
+        pid=caddy_agent_pid(label)
+        if pid in ancestors:matches.append(label)
+    if len(listeners)==1:info["caddyPid"]=next(iter(listeners))
+    if len(matches)==1 and len(listeners)==1:
+        info.update(caddyRestartable=True,caddyLabel=matches[0],caddyMessage="Caddy 正在运行 · 已识别现有 LaunchAgent")
+    else:
+        info["caddyMessage"]="Caddy 正在运行 · 未唯一确认用户级 LaunchAgent，暂不允许重启"
+    return info
+
+def restart_caddy(c):
+    before=caddy_status(c)
+    if not before.get("caddyRestartable"):
+        raise RuntimeError("未唯一确认 Caddy 服务，拒绝重启其他进程")
+    # Avoid interrupting a known active creation. Never restart the gateway itself.
+    if not port_free(8001):
+        try:
+            stats=local_api("/v1/muse/stats",configured_admin(c))
+        except Exception:
+            raise RuntimeError("无法确认创作任务状态，请先验证管理员密钥") from None
+        if stats.get("active") or stats.get("jobs",{}).get("queued",0):
+            raise RuntimeError("创作任务进行中，请完成后再重启 Caddy")
+    label=before["caddyLabel"]
+    # Recheck process identity immediately before invoking the existing service.
+    latest=caddy_status(c)
+    if not latest.get("caddyRestartable") or latest.get("caddyLabel")!=label or latest.get("caddyPid")!=before.get("caddyPid"):
+        raise RuntimeError("Caddy 服务状态已变化，请刷新后重试")
+    result=runctl("kickstart","-k",DOMAIN+"/"+label)
+    if result.returncode:
+        raise RuntimeError("Caddy 重启请求失败；原配置未修改")
+    deadline=time.monotonic()+15
+    while time.monotonic()<deadline:
+        after=caddy_status(c)
+        if after.get("caddyLabel")==label and after.get("caddyPid")!=before.get("caddyPid") and caddy_reachable(c):
+            if c.get("cert"):
+                try:
+                    checked=tls_check(c)
+                    return {"message":"Caddy 已重启。"+checked["message"],"caddyTLSVerified":True}
+                except Exception:
+                    return {"message":"Caddy 已重启，8443 已恢复；HTTPS 鉴权复检未通过，请查看证书和密钥配置。","caddyTLSVerified":False}
+            return {"message":"Caddy 已重启，8443 端口已恢复；尚未验证证书和鉴权。"}
+        time.sleep(.5)
+    raise RuntimeError("已发出 Caddy 重启请求，但尚未确认 8443 恢复，请检查原服务日志")
+
 def admin_key(root,override=None):
     return read_key(override or root/"muse_data"/"admin_key.txt")[1]
 
@@ -191,6 +295,7 @@ def status(c):
     running=loaded()
     result={"managed":is_owned and running,"autoStart":is_owned,"health":False,"occupied":not port_free(8001)}
     result["caddyReachable"]=caddy_reachable(c)
+    result.update(caddy_status(c))
     if not result["occupied"]:
         result["message"]="管理器服务启动中" if running else "服务已停止"
         return result
@@ -377,7 +482,7 @@ def main():
     os.umask(0o077)
     c=json.load(sys.stdin)
     op=c.pop("action")
-    actions={"status":status,"start":start,"stop":stop,"models":models,"saveModels":save_models,"tls":tls_check,"logs":read_logs,"detect":detect}
+    actions={"status":status,"start":start,"stop":stop,"models":models,"saveModels":save_models,"tls":tls_check,"logs":read_logs,"detect":detect,"restartCaddy":restart_caddy}
     try:
         result=actions[op](c)
         print(json.dumps({"ok":True,**result},ensure_ascii=False))
