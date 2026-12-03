@@ -1,0 +1,180 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:muse/main.dart';
+import 'visual_test_support.dart';
+
+const sampleLyrics = '[Verse]\n城市的灯火 装进旧背包\n沿着海岸线 慢慢地寻找\n那些没说完 遗忘的拥抱\n就让晚风替我 轻轻收藏\n\n[Chorus]\n夏夜的海风 吹散了孤单\n让所有故事 都有个答案\n不再问远方 还有多遥远\n只愿这一刻 心里有晴天';
+const templateNames = ['梦幻独立流行','抒情流行','民谣叙事','电子舞曲','说唱','摇滚','古风'];
+List<Map<String,dynamic>> fixtureTemplates() => [
+  for (var i=0;i<templateNames.length;i++)
+    {'id':'style$i','name':templateNames[i],'scene':'温柔、治愈、释怀',
+     'tags':['温柔','治愈','释怀'],'caption':'Warm music. {scene}', 'default_scene':'sea at night','lyrics':'[Verse]','tips':[]},
+];
+Map<String,dynamic> fixtureWork(String file,String title,String group,{String style='梦幻独立流行',String voice='女声',int duration=180,int cover=0}) => {
+  'file':file,'name':title,'group_id':group,'cover_theme':cover,'duration':duration,'author':'',
+  'lyrics':sampleLyrics,'draft':{'name':title,'prompt':'夏天的海边，告别过去，重新开始。','lyrics':sampleLyrics,'template_name':style,'style':style,'voice':voice,'duration':duration,'instrumental':false}
+};
+Map<String,dynamic> fixtureJob(String phase) => {
+  'id':'visual-fixture','kind':'music','phase':phase,'submitted':true,
+  'created':DateTime.now().subtract(const Duration(minutes:2,seconds:36)).toIso8601String(),
+  'name':'夏夜的海风','description':'夏天的海边，告别过去，重新开始。',
+  'message':phase=='failed'?'测试场景：服务器返回生成失败':'正在生成音乐',
+  'lyrics_origin':'generated',
+  'draft':{'template_name':'梦幻独立流行','voice':'女声','duration':180,'lyrics':sampleLyrics}
+};
+Future<(GlobalKey,dynamic)> mountStudio(WidgetTester tester) async {
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  await tester.binding.setSurfaceSize(const Size(393,852));
+  addTearDown(()=>tester.binding.setSurfaceSize(null));
+  SharedPreferences.setMockInitialValues({'server_lan':'','server_public':''});
+  FlutterSecureStorage.setMockInitialValues({});
+  final root=GlobalKey();
+  await tester.pumpWidget(visualApp(root,const Studio()));
+  await tester.pumpAndSettle();
+  final dynamic studio=tester.state(find.byType(Studio));
+  studio.setState((){
+    studio.templates=fixtureTemplates();
+    studio.templateId='style0';
+    studio.duration=180;
+    studio.voice='女声';
+    studio.ready=true;
+    studio.works=<Map<String,dynamic>>[
+      fixtureWork('task_visual-fixture_0.wav','夏夜的海风','sea'),
+      fixtureWork('sea2.wav','夏夜的海风','sea',style:'民谣',voice:'男声',duration:178),
+      fixtureWork('sea3.wav','夏夜的海风','sea',style:'钢琴',duration:182),
+      fixtureWork('human.wav','人间半醒','human',style:'民谣叙事',duration:178,cover:1),
+      fixtureWork('coffee.wav','我要喝咖啡','coffee',style:'爵士',duration:60,cover:2),
+    ];
+  });
+  await tester.pump(const Duration(milliseconds:250));
+  return (root,studio);
+}
+Future<void> closeRoute(WidgetTester tester) async {
+  final nav=tester.state<NavigatorState>(find.byType(Navigator).first);
+  if(nav.canPop())nav.pop();
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds:450));
+}
+Future<void> finishStudio(WidgetTester tester) async {
+  await tester.pump(const Duration(milliseconds:250));
+  await tester.pumpWidget(const SizedBox.shrink());
+  await tester.pump(const Duration(seconds:1));
+}
+
+void main(){
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadVisualFonts);
+  testWidgets('production homepage, template and free form, works, detail, lyrics render without overflow',(tester)async{
+    final (root,studio)=await mountStudio(tester);
+    expect(find.text('寻找一点灵感'),findsOneWidget);
+    await capture(tester,root,'01-home');
+    studio.setState((){
+      studio.customCreation=true;
+      studio.templateMode=true;
+      studio.themeTopic.text='夏天的海边，告别过去，重新开始。';
+      studio.prompt.text='温暖的独立流行音乐，梦幻合成器、木吉他，轻柔的人声，副歌宽广而富有层次。';
+      studio.composedId='style0';
+      studio.composedTopic=studio.themeTopic.text;
+    });
+    await tester.pump(const Duration(milliseconds:250));
+    expect(find.text('自定义创作'),findsOneWidget);
+    expect(find.text('模板创作'),findsOneWidget);
+    await capture(tester,root,'02-template-top');
+    await tester.ensureVisible(find.text('开始创作').last);
+    await tester.pump(const Duration(milliseconds:250));
+    await capture(tester,root,'02-template-bottom');
+    studio.setState((){studio.templateMode=false;});
+    await tester.pump(const Duration(milliseconds:250));
+    await tester.ensureVisible(find.text('自由创作'));
+    await tester.pump();
+    await capture(tester,root,'02-free');
+    studio.setState((){studio.customCreation=false;studio.tab=1;});
+    await tester.pump(const Duration(milliseconds:250));
+    expect(find.text('我的作品'),findsOneWidget);
+    await capture(tester,root,'05-library');
+    final Map<String,dynamic> song=studio.works.first;
+    unawaited(studio.workDetails(song) as Future<void>);
+    await tester.pumpAndSettle();
+    expect(find.text('作品详情'),findsOneWidget);
+    await capture(tester,root,'05-detail');
+    await tester.ensureVisible(find.text('换一种感觉，重新演绎'));
+    await tester.pump();
+    await capture(tester,root,'05-detail-actions');
+    await closeRoute(tester);
+    studio.setState((){
+      studio.playing=song['file'];
+      studio.currentTrack.value=song;
+    });
+    await tester.pump();
+    await capture(tester,root,'05-mini-player');
+    unawaited(studio.showPlayer(song) as Future<void>);
+    await tester.pumpAndSettle();
+    expect(find.text('正在播放'),findsOneWidget);
+    await capture(tester,root,'05-player');
+    await closeRoute(tester);
+    studio.setState((){
+      studio.tab=2;studio.lyricTopic.text='夏夜的海风';studio.lyricStyle='style0';studio.lyricEmotion='释怀';studio.lyricDuration=180;
+    });
+    await tester.pump(const Duration(milliseconds:250));
+    await capture(tester,root,'06-lyrics-top');
+    await tester.ensureVisible(find.text('开始写歌词'));
+    await tester.pump();
+    await capture(tester,root,'06-lyrics-bottom');
+    studio.setState((){
+      studio.lyricTitle='夏夜的海风';studio.lyricOutput.text=sampleLyrics;studio.lyricRecordId='visual-lyrics';
+    });
+    await tester.pump(const Duration(milliseconds:250));
+    unawaited(studio.showLyricResult() as Future<void>);
+    await tester.pumpAndSettle();
+    expect(find.text('歌词作品'),findsOneWidget);
+    await capture(tester,root,'06-result');
+    await tester.ensureVisible(find.text('把它变成一首歌'));
+    await tester.pump();
+    await capture(tester,root,'06-result-actions');
+    await closeRoute(tester);
+    expect(tester.takeException(),isNull);
+    await finishStudio(tester);
+  });
+  testWidgets('actual creation, success and failure routes retain approved controls',(tester)async{
+    final (root,studio)=await mountStudio(tester);
+    final active=fixtureJob('running');
+    studio.setState((){studio.musicJobs=<Map<String,dynamic>>[active];});
+    await tester.pump();
+    await capture(tester,root,'03-background-home');
+    unawaited(studio.showTask(active) as Future<void>);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds:450));
+    expect(find.text('正在创作你的音乐'),findsOneWidget);
+    expect(find.text('歌词创作'),findsOneWidget);
+    await capture(tester,root,'03-generating');
+    await tester.ensureVisible(find.text('后台创作'));
+    await tester.pump();
+    await capture(tester,root,'03-generating-actions');
+    await closeRoute(tester);
+    studio.setState((){studio.musicJobs=<Map<String,dynamic>>[];});
+    await tester.pump(const Duration(milliseconds:400));
+    unawaited(studio.showTask(fixtureJob('succeeded')) as Future<void>);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds:450));
+    expect(find.text('属于你的音乐，诞生了。'),findsOneWidget);
+    await capture(tester,root,'04-completed');
+    await tester.ensureVisible(find.text('分享作品').last);
+    await tester.pump();
+    await capture(tester,root,'04-completed-actions');
+    await closeRoute(tester);
+    unawaited(studio.showTask(fixtureJob('failed')) as Future<void>);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds:450));
+    expect(find.text('灵感，偶尔也会走神。'),findsOneWidget);
+    await capture(tester,root,'08-failed');
+    await tester.ensureVisible(find.text('调整创作内容'));
+    await tester.pump();
+    await capture(tester,root,'08-failed-actions');
+    await closeRoute(tester);
+    expect(tester.takeException(),isNull);
+    await finishStudio(tester);
+  });
+}
