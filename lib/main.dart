@@ -28,14 +28,17 @@ Future<void> main() async {
     androidNotificationChannelName:'MUSE 音乐播放',androidNotificationOngoing:true);
   runApp(const MuseApp());
 }
+ThemeData museTheme({String? fontFamily})=>ThemeData(
+  useMaterial3:true,colorScheme:ColorScheme.fromSeed(seedColor:purple),
+  fontFamily:fontFamily,scaffoldBackgroundColor:pale,
+  inputDecorationTheme:InputDecorationTheme(filled:true,fillColor:Colors.white,
+    border:OutlineInputBorder(borderRadius:BorderRadius.circular(16),borderSide:BorderSide.none)),
+  cardTheme:const CardThemeData(color:Colors.white,elevation:0));
 class MuseApp extends StatelessWidget {
   const MuseApp({super.key});
   @override Widget build(BuildContext context)=>MaterialApp(
     title:'MUSE',debugShowCheckedModeBanner:false,themeMode:ThemeMode.light,
-    theme:ThemeData(useMaterial3:true,colorScheme:ColorScheme.fromSeed(seedColor:purple),
-      scaffoldBackgroundColor:pale,inputDecorationTheme:InputDecorationTheme(filled:true,fillColor:Colors.white,
-        border:OutlineInputBorder(borderRadius:BorderRadius.circular(16),borderSide:BorderSide.none)),
-      cardTheme:const CardThemeData(color:Colors.white,elevation:0)),home:const Studio());
+    theme:museTheme(),home:const Studio());
 }
 class Studio extends StatefulWidget {
   const Studio({super.key});
@@ -64,7 +67,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   final author=TextEditingController(), lyricTopic=TextEditingController(), lyricCustom=TextEditingController(), lyricOutput=TextEditingController();
   String lyricStyle='自动',lyricTitle='',lyricRecordId='';
   bool lyricResultOpen=false;
-  int lyricDuration=60;
+  int lyricDuration=180;
   bool showingSettings=false;
   static const developmentSettings=bool.fromEnvironment('MUSE_DEV_SETTINGS',defaultValue:true);
   String? completionId;
@@ -864,7 +867,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                 if(creationSummary(job).isNotEmpty)...[const SizedBox(height:5),Text(creationSummary(job),style:TextStyle(color:muted,fontSize:13))],
                 const SizedBox(height:12),customDivider(),const SizedBox(height:8),
                 stageRow('准备创作','创作主题与音乐描述',true,false),
-                if(seed is Map||lyricJob)stageRow('歌词创作','为你的故事写下歌词',!lyricJob,lyricJob,phase:job['phase']?.toString()),
+                if(seed is Map||lyricJob||job['lyrics_origin']=='generated')stageRow('歌词创作','为你的故事写下歌词',!lyricJob,lyricJob,phase:job['phase']?.toString()),
                 if(musicFlow)stageRow('音乐生成','旋律、编曲与演唱',job['phase']=='saving',!lyricJob&&job['phase']!='saving',phase:job['phase']?.toString()),
                 if(musicFlow)stageRow('保存作品','准备你的专属音乐',false,job['phase']=='saving',phase:job['phase']?.toString()),
                 if(['retry','queued','cancelling','submitting'].contains(job['phase']))Padding(padding:const EdgeInsets.symmetric(vertical:5),child:Text(message,maxLines:3,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:12,color:muted)))
@@ -1435,7 +1438,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         ])),
       const SizedBox(height:14),
       if(templateMode)...[
-        customLabel('创作模板',trailing:customInlineAction('刷新',loadingTemplates||taskActive?null:refreshTemplates,icon:Icons.refresh)),
+        customLabel('创作模板',trailing:templates.isEmpty?customInlineAction('刷新',loadingTemplates||taskActive?null:refreshTemplates,icon:Icons.refresh):null),
         customCard(InkWell(borderRadius:BorderRadius.circular(12),onTap:taskActive?null:selectTemplate,
           child:Padding(padding:const EdgeInsets.symmetric(vertical:7),child:Row(children:[
             Container(width:44,height:44,decoration:BoxDecoration(color:tint,borderRadius:BorderRadius.circular(12)),
