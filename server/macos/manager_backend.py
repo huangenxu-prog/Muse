@@ -71,8 +71,11 @@ def caddy_reachable(c):
     except (OSError,ValueError):
         return False
 
-def admin_key(root):
-    return read_key(root/"muse_data"/"admin_key.txt")[1]
+def admin_key(root,override=None):
+    return read_key(override or root/"muse_data"/"admin_key.txt")[1]
+
+def configured_admin(c):
+    return admin_key(resolve(c["root"]),c.get("adminKeyFile") or None)
 
 def owned_plist():
     if AGENT.is_symlink() or not AGENT.is_file():
@@ -199,7 +202,7 @@ def status(c):
             return result
         result.update(health=True,message="运行中 · "+("管理器托管" if result["managed"] else "外部网关（启停由原服务控制）"),musicReady=bool(h.get("models_initialized")),lyricsReady=bool(h.get("llm_initialized")),lyricsConfigured=bool(h.get("llm_configured")))
         try:
-            s=local_api("/v1/muse/stats",admin_key(resolve(c["root"])))
+            s=local_api("/v1/muse/stats",configured_admin(c))
             result["jobs"]=s.get("jobs",{})
             result["busy"]=bool(s.get("active") or result["jobs"].get("queued",0))
         except Exception:
@@ -209,7 +212,12 @@ def status(c):
     return result
 
 def models(c):
-    return local_api("/v1/muse/config",admin_key(resolve(c["root"])))
+    try:
+        return local_api("/v1/muse/config",configured_admin(c))
+    except RuntimeError as exc:
+        if str(exc)=="网关返回 HTTP 401":
+            raise RuntimeError("管理员密钥文件与运行中的网关不匹配；请在设置中自动识别或选择实际 admin_key.txt") from None
+        raise
 
 def save_models(c):
     current=models(c)
@@ -221,7 +229,7 @@ def save_models(c):
         raise ValueError("模型设置不合法")
     if settings.get("device") not in (None,"auto","cpu"):
         raise ValueError("Apple Silicon 请选择自动或 CPU")
-    return local_api("/v1/muse/config",admin_key(resolve(c["root"])),settings)
+    return local_api("/v1/muse/config",configured_admin(c),settings)
 
 class LocalTLS(http.client.HTTPSConnection):
     def __init__(self,host,local,context):
@@ -254,9 +262,90 @@ def tls_check(c):
         raise RuntimeError("HTTPS 已建立，但 MUSE 健康接口未通过")
     if request("/health",None)[0]!=401 or request("/health","invalid-test-key")[0]!=401:
         raise RuntimeError("鉴权失败：无密钥或错误密钥未返回 401")
-    if request("/v1/muse/config",admin_key(resolve(c["root"])))[0] not in (401,403,404):
+    if request("/v1/muse/config",configured_admin(c))[0] not in (401,403,404):
         raise RuntimeError("管理员接口未被拒绝，请检查 Caddy")
     return {"message":"内网直连 Caddy：证书、正确密钥、错误密钥及管理员接口拒绝验证通过。公网仍需手机5G验收。"}
+
+def detect(c):
+    """Read-only discovery in known MUSE locations. Never restart or install."""
+    found={}
+    notices=[]
+    root=resolve(c.get("root") or "~/Desktop/ACE-Step-1.5")
+    def valid_root(p):
+        return (p/"acestep"/"api_server.py").is_file() and (p/"checkpoints"/"acestep-v15-turbo").is_dir()
+    def unique(paths,check):
+        result=[]
+        for p in paths:
+            try:
+                p=p.resolve()
+                if check(p) and p not in result:result.append(p)
+            except (OSError,ValueError):pass
+        return result[0] if len(result)==1 else None
+    if not valid_root(root):
+        candidate=unique([HOME/"Desktop"/"ACE-Step-1.5",*list((HOME/"Desktop").glob("ACE-Step*"))],valid_root)
+        if candidate:root=candidate;found["root"]=str(root)
+        else:notices.append("ACE-Step 目录需手动确认")
+    if valid_root(root):
+        found["root"]=str(root)
+        def valid_python(p):
+            return p.is_file() and os.access(p,os.X_OK)
+        old=resolve(c.get("python") or "/nonexistent")
+        if valid_python(old):found["python"]=str(old)
+        else:
+            for p in (root/"python_embeded/bin/python3.11",root/"python_embedded/bin/python3.11",root/".venv/bin/python3"):
+                if valid_python(p):found["python"]=str(p.resolve());break
+        if "python" not in found:notices.append("Python 路径需手动确认")
+    key_path=resolve(c.get("key") or "~/.config/muse/api-key")
+    try:
+        keypath,key=read_key(key_path)
+        found["key"]=str(keypath)
+        if not port_free(8001):
+            h=local_api("/health",key)
+            if not h.get("gateway"):notices.append("当前端口不是 MUSE 网关")
+    except Exception:notices.append("访问密钥文件或当前网关需核验")
+    default_admin=root/"muse_data"/"admin_key.txt"
+    explicit=c.get("adminKeyFile")
+    candidate=resolve(explicit) if explicit else default_admin
+    try:
+        p,key=read_key(candidate)
+        if not port_free(8001):
+            local_api("/v1/muse/config",key)
+        found["adminKeyFile"]=str(p)
+    except Exception:notices.append("管理员密钥未通过验证；请选择运行中网关实际使用的 admin_key.txt")
+    # Detect only the small project-specific folders, not the entire home directory.
+    lyrics=HOME/"Desktop"/"MUSE-lyrics"
+    dirs=[lyrics,root/"muse_data"/"lyrics_models",root/"muse_data"/"llama_cpp"]
+    for field,pattern,check in (
+        ("llama","llama-server",lambda p:p.is_file() and os.access(p,os.X_OK)),
+        ("model","*.gguf",lambda p:p.is_file() and p.suffix==".gguf")):
+        if c.get(field) and check(resolve(c[field])):
+            found[field]=str(resolve(c[field]))
+            continue
+        candidates=[]
+        for directory in dirs:
+            if directory.is_dir():
+                for base,subdirs,files in os.walk(directory,followlinks=False):
+                    if len(Path(base).relative_to(directory).parts)>=3:subdirs[:]=[]
+                    for name in files:
+                        from fnmatch import fnmatch
+                        if fnmatch(name,pattern):candidates.append(Path(base)/name)
+        # Match the actual persisted GGUF selection when there are multiple models.
+        if field=="model":
+            try:
+                selected=json.loads((root/"muse_data"/"config.json").read_text()).get("lyrics_model","")
+                if selected.startswith("gguf:"):candidates=[p for p in candidates if p.name==selected[5:]]
+            except (OSError,ValueError,AttributeError):pass
+        p=unique(candidates,check)
+        if p:found[field]=str(p)
+    if c.get("cert") and resolve(c["cert"]).is_file():found["cert"]=str(resolve(c["cert"]))
+    else:
+        def public_ca(p):
+            if not p.is_file() or p.stat().st_size>65536:return False
+            raw=p.read_bytes()
+            return b"BEGIN CERTIFICATE" in raw and b"PRIVATE KEY" not in raw
+        p=unique([HOME/"Desktop"/"caddy-root.crt",HOME/"Desktop"/"root.crt"],public_ca)
+        if p:found["cert"]=str(p)
+    return {"detected":found,"message":"自动识别完成。"+("；".join(notices) if notices else "已识别可用路径，未修改正在运行的服务。")}
 
 def read_logs(c):
     root=resolve(c["root"])
@@ -274,7 +363,7 @@ def read_logs(c):
         f.seek(max(0,size-65536))
         raw=f.read(65536).decode("utf-8",errors="replace")
     if size>65536:raw=raw.partition("\n")[2]
-    for filename in (c.get("key"),root/"muse_data"/"admin_key.txt"):
+    for filename in (c.get("key"),c.get("adminKeyFile"),root/"muse_data"/"admin_key.txt"):
         if not filename:continue
         try:
             key=read_key(filename)[1]
@@ -288,7 +377,7 @@ def main():
     os.umask(0o077)
     c=json.load(sys.stdin)
     op=c.pop("action")
-    actions={"status":status,"start":start,"stop":stop,"models":models,"saveModels":save_models,"tls":tls_check,"logs":read_logs}
+    actions={"status":status,"start":start,"stop":stop,"models":models,"saveModels":save_models,"tls":tls_check,"logs":read_logs,"detect":detect}
     try:
         result=actions[op](c)
         print(json.dumps({"ok":True,**result},ensure_ascii=False))

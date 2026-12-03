@@ -89,6 +89,9 @@ class QueueTest(unittest.TestCase):
             with TestClient(g.app) as c:
                 self.assertEqual(c.get("/health").status_code,401)
                 self.assertTrue(c.get("/health",headers={"Authorization":"Bearer test-secret"}).json()["data"]["gateway"])
+                self.assertTrue(c.get("/health",headers={"Authorization":"Bearer "+g.ADMIN}).json()["data"]["gateway"])
+                self.assertEqual(c.get("/v1/muse/config",headers={"Authorization":"Bearer test-secret"}).status_code,401)
+                self.assertEqual(c.get("/health",headers={"Authorization":"Bearer wrong"}).status_code,401)
 
     def test_gguf_lyrics_only_completion(self):
         j={"kind":"lyrics","config":{**g.DEFAULT,"lyrics_model":"gguf:test.gguf"},"state":"running","payload":{"prompt":"开心","duration":30}}

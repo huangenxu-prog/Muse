@@ -61,4 +61,23 @@ class ManagerTests(unittest.TestCase):
         handler=m.NoRedirect()
         self.assertIsNone(handler.redirect_request(None,None,302,"",{}, "http://example.com"))
 
+    def test_admin_override_uses_selected_file(self):
+        with patch.object(m,"admin_key",return_value="test") as read:
+            self.assertEqual(m.configured_admin({"root":".","adminKeyFile":"/tmp/actual-admin"}),"test")
+            read.assert_called_once_with(m.resolve("."),"/tmp/actual-admin")
+
+    def test_detect_is_read_only_and_preserves_unambiguous_paths(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)/"ace";(root/"acestep").mkdir(parents=True)
+            (root/"acestep"/"api_server.py").touch()
+            (root/"checkpoints"/"acestep-v15-turbo").mkdir(parents=True)
+            (root/"muse_data").mkdir()
+            admin=root/"muse_data"/"admin_key.txt";admin.write_text("a"*64);admin.chmod(0o600)
+            key=root/"key";key.write_text("b"*64);key.chmod(0o600)
+            with patch.object(m,"HOME",Path(d)),patch.object(m,"port_free",return_value=False),patch.object(m,"local_api",return_value={"gateway":True}),patch.object(m,"runctl") as ctl:
+                reply=m.detect({"root":str(root),"python":sys.executable,"key":str(key)})
+                self.assertEqual(reply["detected"]["adminKeyFile"],str(admin))
+                self.assertNotIn("a"*64,json.dumps(reply))
+                ctl.assert_not_called()
+
 if __name__=="__main__":unittest.main()

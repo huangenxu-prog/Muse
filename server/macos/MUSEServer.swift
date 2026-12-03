@@ -15,6 +15,7 @@ struct Reply: Decodable {
     var adminUnavailable: Bool?
     var caddyReachable: Bool?
     var logText: String?
+    var detected: [String:String]?
     var jobs: [String:Int]?
     var config: EngineConfig?
     var music_models: [String]?
@@ -32,6 +33,7 @@ struct Settings: Codable {
     var root = "~/Desktop/ACE-Step-1.5"
     var python = "~/Desktop/ACE-Step-1.5/python_embeded/bin/python3.11"
     var key = "~/.config/muse/api-key"
+    var adminKeyFile: String?
     var llama = ""
     var model = ""
     var cert = ""
@@ -105,6 +107,16 @@ struct Settings: Codable {
             note = result.message ?? (result.ok ? "操作成功" : "操作失败")
             if action == "tls" { tlsResult = result.ok }
             if action == "logs" { logText = result.logText ?? note }
+            if action == "detect", let found = result.detected {
+                if let p = found["root"] { settings.root = p }
+                if let p = found["python"] { settings.python = p }
+                if let p = found["key"] { settings.key = p }
+                if let p = found["adminKeyFile"] { settings.adminKeyFile = p }
+                if let p = found["llama"] { settings.llama = p }
+                if let p = found["model"] { settings.model = p }
+                if let p = found["cert"] { settings.cert = p }
+                if let data = try? JSONEncoder().encode(settings) { UserDefaults.standard.set(data, forKey:"MUSE.settings") }
+            }
             if action == "models", result.ok {
                 engine = result.config
                 music = result.music_models ?? []
@@ -138,6 +150,7 @@ struct Settings: Codable {
     @StateObject private var vm = Controller()
     @State private var tab = 0
     @State private var confirm: String?
+    @State private var advanced = false
     @Environment(\.colorScheme) private var scheme
     private let purple = Color(red:0.45,green:0.25,blue:0.77)
     private var paper: Color { Color(nsColor:.windowBackgroundColor) }
@@ -219,7 +232,7 @@ struct Settings: Codable {
             }.padding(.leading,8)
             Divider()
             Text("Apple Silicon").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.leading,8)
-            Text("MUSE Server 0.1.1").font(.caption2).foregroundStyle(.secondary).padding(.leading,8)
+            Text("MUSE Server 0.1.2").font(.caption2).foregroundStyle(.secondary).padding(.leading,8)
         }.padding(18).frame(width:205).frame(maxHeight:.infinity).background(.regularMaterial)
     }
     func surface<Content:View>(@ViewBuilder _ content:()->Content)->some View {
@@ -325,6 +338,18 @@ struct Settings: Codable {
     var settingsPane: some View {
         VStack(alignment:.leading,spacing:16) {
             surface {
+                VStack(alignment:.leading,spacing:12) {
+                    section("自动识别现有服务","优先使用已有环境，仅检测和保存路径，不修改运行中的网关。")
+                    Button {vm.perform("detect")} label:{Label("自动识别配置",systemImage:"sparkle.magnifyingglass")}.buttonStyle(.borderedProminent).tint(purple).disabled(vm.working)
+                    if vm.status.adminUnavailable==true {
+                        Text("管理员接口鉴权未通过，请核实实际密钥文件。").font(.caption).foregroundStyle(.orange)
+                    }
+                    path("管理员密钥文件（默认安装目录 / muse_data / admin_key.txt）",Binding(get:{vm.settings.adminKeyFile ?? ""},set:{vm.settings.adminKeyFile=$0.isEmpty ? nil:$0}))
+                    Toggle("显示高级路径与连接设置",isOn:$advanced)
+                }
+            }
+            if advanced {
+            surface {
                 VStack(alignment:.leading,spacing:13){
                     section("运行环境","沿用 ACE-Step 当前安装，不下载或替换模型。")
                     path("ACE-Step 安装目录",$vm.settings.root,folder:true)
@@ -348,6 +373,7 @@ struct Settings: Codable {
                     Toggle("允许可信内网管理员接口（HTTP）",isOn:$vm.settings.lanAdmin)
                     Text("如果仍在使用手机引擎管理，请在可信内网启用此项。禁止向公网映射 8001 或 8002。设置不会修改当前正在运行的网关。").font(.caption).foregroundStyle(.secondary)
                 }
+            }
             }
             Button("保存设置并检测"){vm.perform("status")}.buttonStyle(.borderedProminent).tint(purple).disabled(vm.working)
         }
@@ -395,7 +421,8 @@ struct Settings: Codable {
                     VStack(alignment:.leading,spacing:10){
                         Image(systemName:"cpu").font(.system(size:30)).foregroundStyle(purple)
                         Text("尚未读取模型").font(.title3.weight(.medium))
-                        Text("连接网关后读取配置，无需再次下载模型。").foregroundStyle(.secondary)
+                        Text(vm.status.adminUnavailable==true ? "网关在线，但管理员鉴权失败。请在服务设置中自动识别或选择管理员密钥文件。":"连接网关后读取配置，无需再次下载模型。").foregroundStyle(.secondary)
+                        Button("打开服务设置"){tab=3}
                     }
                 }
             }
