@@ -618,7 +618,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
             const SizedBox(height:5),
             Text(((item['created']??'').toString().replaceFirst('T',' ').split('.').first)+' · '+(item['source']??'AI 写歌词').toString()+(item['retry_of']!=null?' · 再次创作':''),style:TextStyle(color:subtle,fontSize:11)),
             const SizedBox(height:6),
-            Text(historyPhase(item)=='succeeded'?(isNumberedPinyin((item['lyrics']??'').toString())?'这首旧歌词没有保存中文原文':lyricsForReading((item['lyrics']??'').toString())):(historyPhase(item)=='failed'?friendlyCreationError(item['message']??''):historyStatus(item)),maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(color:muted,fontSize:13)),
+            if(historyPhase(item)=='succeeded'||historyPhase(item)=='failed')Text(historyPhase(item)=='succeeded'?(isNumberedPinyin((item['lyrics']??'').toString())?'这首旧歌词没有保存中文原文':lyricsForReading((item['lyrics']??'').toString())):friendlyCreationError(item['message']??''),maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(color:muted,fontSize:13)),
             const SizedBox(height:6),
             Row(children:[
               if(historyTerminal(item))...[
@@ -1586,7 +1586,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Widget createPage()=>customCreation?customPage():ideaPage();
   // Custom creation uses its own compact form controls, leaving other pages unchanged.
   Widget customField(TextEditingController controller,String hint,{int lines=3,int? limit,EdgeInsets padding=const EdgeInsets.all(13),bool embedded=false,ValueChanged<String>? onChanged}) =>
-    TextField(controller:controller,onChanged:onChanged,minLines:lines,maxLines:lines,maxLength:limit,
+    TextField(key:PageStorageKey<TextEditingController>(controller),controller:controller,onChanged:onChanged,minLines:lines,maxLines:lines,maxLength:limit,
       enabled:!taskActive||(inlineDraftWriting&&(controller==songName||controller==author)),onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),
       textInputAction:lines>1?TextInputAction.newline:TextInputAction.done,
       onSubmitted:(_)=>FocusManager.instance.primaryFocus?.unfocus(),
