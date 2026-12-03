@@ -3,6 +3,7 @@ import Flutter
 import AVFoundation
 import CoreVideo
 import CoreGraphics
+import CoreText
 
 @main
 @objc class AppDelegate: FlutterAppDelegate {
@@ -100,6 +101,11 @@ private enum MuseMedia {
     return dest
   }
 
+  static func clock(_ seconds: Double) -> String {
+    let whole = max(0, Int(seconds.rounded(.down)))
+    return String(format: "%02d:%02d", whole / 60, whole % 60)
+  }
+
   static func render(source: URL, poster: URL, start: Double, duration: Double) throws -> URL {
     guard start.isFinite, duration.isFinite, start >= 0, duration > 0, duration <= 600,
           let image = UIImage(contentsOfFile: poster.path)?.cgImage else { throw failure("封面或片段不合法") }
@@ -159,6 +165,20 @@ private enum MuseMedia {
             let rect = CGRect(x: bx, y: y - h/2, width: w/48*0.55, height: h)
             ctx.addPath(CGPath(roundedRect: rect, cornerWidth: 2, cornerHeight: 2, transform: nil)); ctx.fillPath()
           }
+          // The timestamp is derived from the actual source clip and frame position.
+          // Dynamic lyrics remain disabled until real timed lyrics are available.
+          let attrs: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName("HelveticaNeue" as CFString, 23, nil),
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(red: 0.88, green: 0.83, blue: 0.92, alpha: 0.90)
+          ]
+          let label = NSAttributedString(string: clock(absolute) + " / " + clock(info.duration), attributes: attrs)
+          let line = CTLineCreateWithAttributedString(label)
+          let bounds = CTLineGetBoundsWithOptions(line, [])
+          ctx.saveGState()
+          ctx.textMatrix = .identity
+          ctx.textPosition = CGPoint(x: (CGFloat(width) - bounds.width) / 2 - bounds.minX, y: CGFloat(height) * 0.126)
+          CTLineDraw(line, ctx)
+          ctx.restoreGState()
           let current = CMTime(value: Int64(index), timescale: fps)
           guard adapter.append(pixel, withPresentationTime: current) else { throw writer.error ?? failure("写入视频帧失败") }
         }
