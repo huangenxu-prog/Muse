@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -53,6 +54,41 @@ void main(){
     await tester.ensureVisible(find.text('确定片段'));await tester.tap(find.text('确定片段'));await tester.pumpAndSettle();
     expect(find.text('60 秒'),findsOneWidget);
     expect(tester.takeException(),isNull);
+  });
+  testWidgets('video completion is independent of the system sharing callback',(tester)async{
+    await tester.binding.setSurfaceSize(const Size(393,852));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    final rendered=Completer<File>(),shared=Completer<void>();
+    var shareCalls=0;
+    await tester.pumpWidget(visualApp(GlobalKey(),ShareVideoPage(
+      work:work,file:File('fixture.wav'),cover:const ColoredBox(color:Colors.purple),
+      previewClip:(a,b)async{},stopPreview:()async{},
+      renderVideo:(key,file,from,seconds){expect(seconds,30);return rendered.future;},
+      shareVideo:(context,file){shareCalls++;return shared.future;},
+    )));
+    await tester.pumpAndSettle();
+    final generate=find.text('生成音乐视频');
+    await tester.ensureVisible(generate);await tester.pumpAndSettle();
+    await tester.tap(generate);await tester.pumpAndSettle();
+    expect(find.text('正在生成音乐视频…'),findsOneWidget);
+    rendered.complete(File('fixture-video.mp4'));
+    await tester.pumpAndSettle();
+    expect(find.text('音乐视频已生成'),findsOneWidget);
+    expect(find.text('正在生成音乐视频…'),findsNothing);
+    expect(shareCalls,0);
+    expect(tester.widget<IconButton>(find.byWidgetPredicate((w)=>w is IconButton&&w.icon is Icon&&(w.icon as Icon).icon==Icons.arrow_back_ios_new)).onPressed,isNotNull);
+    await tester.ensureVisible(find.text('分享音乐视频'));await tester.tap(find.text('分享音乐视频'));await tester.pumpAndSettle();
+    expect(shareCalls,1);
+    expect(find.text('音乐视频已生成'),findsOneWidget);
+    expect(find.text('正在生成音乐视频…'),findsNothing);
+    shared.completeError(StateError('fixture share error'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('视频已生成，分享未完成'),findsOneWidget);
+    expect(find.text('音乐视频已生成'),findsOneWidget);
+    await tester.ensureVisible(find.text('显示创作者署名'));await tester.pumpAndSettle();
+    await tester.tap(find.text('显示创作者署名'));await tester.pumpAndSettle();
+    expect(find.text('生成音乐视频'),findsOneWidget);
+    expect(find.text('音乐视频已生成'),findsNothing);
   });
   testWidgets('export page preserves truthful format availability and four original cards',(tester)async{
     await tester.binding.setSurfaceSize(const Size(393,852));
