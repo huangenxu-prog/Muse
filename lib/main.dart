@@ -1074,38 +1074,38 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     return Material(color:backgrounds[index],borderRadius:BorderRadius.circular(18),child:InkWell(
       borderRadius:BorderRadius.circular(18),onTap:taskActive?null:(){
         idea.text=item.$4;FocusManager.instance.primaryFocus?.unfocus();
-      },child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Icon(item.$3,color:color,size:24),const SizedBox(height:14),
-        Text(item.$1,style:TextStyle(fontSize:16,fontWeight:FontWeight.w600,color:color)),
+      },child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        _MuseHomeIcon(icon:item.$3,color:color,size:21),const SizedBox(height:11),
+        Text(item.$1,style:TextStyle(fontSize:16,fontWeight:FontWeight.w500,color:color)),
         const SizedBox(height:5),Text(item.$2,style:TextStyle(fontSize:12,color:color))
       ]))));
   }
   Widget ideaPage()=>ListView(keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,
-    padding:const EdgeInsets.fromLTRB(20,8,20,24),children:[
+    padding:const EdgeInsets.fromLTRB(20,4,20,6),children:[
       const _MuseBanner(),
-      const SizedBox(height:16),
-      Container(decoration:BoxDecoration(color:panelBg,borderRadius:BorderRadius.circular(22),border:Border.all(color:const Color(0xffe7def2))),
-        padding:const EdgeInsets.fromLTRB(14,8,12,10),child:Column(children:[
+      const SizedBox(height:12),
+      Container(decoration:BoxDecoration(color:panelBg,borderRadius:BorderRadius.circular(22)),
+        padding:const EdgeInsets.fromLTRB(16,15,16,12),child:Column(children:[
           TextField(key:const ValueKey('idea-input'),controller:idea,enabled:!taskActive,minLines:2,maxLines:4,maxLength:500,
             onTapOutside:(_)=>FocusManager.instance.primaryFocus?.unfocus(),
             style:TextStyle(fontSize:16,height:1.5,color:ink),
-            decoration:InputDecoration(hintText:'此刻，你想表达什么……',hintStyle:TextStyle(color:subtle,fontSize:16),filled:false,border:InputBorder.none,counterText:'')),
-          Row(children:[Expanded(child:Text('一句话开始创作 · 1分钟',style:TextStyle(fontSize:12,color:muted))),
+            decoration:InputDecoration(hintText:'此刻，你想表达什么……',hintStyle:TextStyle(color:subtle,fontSize:16),isDense:true,contentPadding:EdgeInsets.zero,filled:false,border:InputBorder.none,counterText:'')),
+          const SizedBox(height:3),
+          Row(children:[Expanded(child:Text('一句话开始创作',style:TextStyle(fontSize:13,color:muted))),
             ValueListenableBuilder<TextEditingValue>(valueListenable:idea,builder:(c,value,_)=>IconButton.filled(
               tooltip:'开始灵感创作',onPressed:taskActive||!ready||value.text.trim().isEmpty?null:generateIdea,
-              style:IconButton.styleFrom(backgroundColor:accent,foregroundColor:Colors.white),icon:const Icon(Icons.arrow_upward_rounded)))])
+              style:IconButton.styleFrom(backgroundColor:accent,foregroundColor:Colors.white,disabledBackgroundColor:accent,disabledForegroundColor:Colors.white,minimumSize:const Size(40,40),maximumSize:const Size(40,40),padding:EdgeInsets.zero,tapTargetSize:MaterialTapTargetSize.shrinkWrap),icon:const Icon(Icons.arrow_upward_rounded,size:20)))])
         ])),
       if(taskActive||lastFailure!=null)...[const SizedBox(height:12),panel(ListTile(contentPadding:EdgeInsets.zero,leading:Icon(taskActive?Icons.graphic_eq:Icons.info_outline,color:accent),title:Text((currentJob??lastFailure)?['name']?.toString()??'音乐创作'),subtitle:Text(taskActive?'正在创作 · 点击查看进度':'上次创作未完成'),trailing:Icon(Icons.chevron_right,color:accent),onTap:()=>showTask(currentJob??lastFailure)))],
-      const SizedBox(height:22),
+      const SizedBox(height:10),
       Row(children:[Expanded(child:Text('寻找一点灵感',style:TextStyle(fontSize:19,fontWeight:FontWeight.w600,color:heading))),
-        TextButton.icon(onPressed:()=>setState(()=>inspirationPage=(inspirationPage+1)%inspirations.length),icon:const Icon(Icons.refresh,size:16),label:const Text('换一组'))]),
+        TextButton.icon(style:TextButton.styleFrom(foregroundColor:accent,minimumSize:const Size(0,36),padding:const EdgeInsets.symmetric(horizontal:2),tapTargetSize:MaterialTapTargetSize.shrinkWrap),onPressed:()=>setState(()=>inspirationPage=(inspirationPage+1)%inspirations.length),icon:const Icon(Icons.refresh,size:15),label:const Text('换一组'))]),
       const SizedBox(height:6),
       for(var row=0;row<2;row++)...[
-        Row(crossAxisAlignment:CrossAxisAlignment.start,children:[Expanded(child:inspirationTile(inspirations[inspirationPage][row*2],row*2)),const SizedBox(width:10),Expanded(child:inspirationTile(inspirations[inspirationPage][row*2+1],row*2+1))]),const SizedBox(height:10)
+        Row(crossAxisAlignment:CrossAxisAlignment.start,children:[Expanded(child:inspirationTile(inspirations[inspirationPage][row*2],row*2)),const SizedBox(width:9),Expanded(child:inspirationTile(inspirations[inspirationPage][row*2+1],row*2+1))]),const SizedBox(height:9)
       ],
-      const SizedBox(height:4),
-      ListTile(contentPadding:const EdgeInsets.symmetric(horizontal:2),leading:Icon(Icons.tune,color:accent),title:Text('自定义创作',style:TextStyle(fontWeight:FontWeight.w600,color:heading)),
-        trailing:const Icon(Icons.chevron_right),onTap:()=>setState(()=>customCreation=true)),
+      ListTile(dense:true,minTileHeight:44,minVerticalPadding:0,horizontalTitleGap:9,contentPadding:const EdgeInsets.symmetric(horizontal:2),leading:Icon(Icons.tune,color:accent,size:21),title:Text('自定义创作',style:TextStyle(fontSize:16,fontWeight:FontWeight.w500,color:heading)),
+        trailing:Icon(Icons.chevron_right,color:subtle,size:20),onTap:()=>setState(()=>customCreation=true)),
     ]);
   Widget createPage()=>customCreation?customPage():ideaPage();
   Widget customPage()=>Column(children:[
@@ -1292,8 +1292,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     Center(child:Text('MUSE · 开发测试版',style:TextStyle(color:subtle,fontSize:12))),
   ]);
   @override Widget build(BuildContext context)=>Scaffold(
-    appBar:!showingSettings&&(tab!=0||customCreation)?null:AppBar(backgroundColor:pageBg,surfaceTintColor:Colors.transparent,toolbarHeight:54,leading:showingSettings?IconButton(tooltip:'返回',onPressed:closeSettings,icon:const Icon(Icons.arrow_back_ios_new)):null,title:Row(children:[Container(width:34,height:34,decoration:BoxDecoration(color:purple,borderRadius:BorderRadius.circular(10)),child:Icon(Icons.graphic_eq,color:Colors.white,size:22)),SizedBox(width:9),Text('MUSE',style:TextStyle(fontSize:23,fontWeight:FontWeight.w700,color:heading))]),
-      actions:[if(keyboardOpen)IconButton(tooltip:'收起键盘',onPressed:()=>FocusManager.instance.primaryFocus?.unfocus(),icon:Icon(Icons.keyboard_hide_outlined,color:accent)),if(developmentSettings&&!showingSettings)IconButton(tooltip:'设置',onPressed:openSettings,icon:Icon(Icons.settings_outlined,color:accent))]),
+    appBar:!showingSettings&&(tab!=0||customCreation)?null:AppBar(backgroundColor:pageBg,surfaceTintColor:Colors.transparent,toolbarHeight:54,titleSpacing:showingSettings?null:20,leading:showingSettings?IconButton(tooltip:'返回',onPressed:closeSettings,icon:const Icon(Icons.arrow_back_ios_new)):null,title:Row(children:[Container(width:36,height:36,decoration:BoxDecoration(color:purple,borderRadius:BorderRadius.circular(10)),child:Icon(Icons.graphic_eq,color:Colors.white,size:22)),SizedBox(width:9),Text('MUSE',style:TextStyle(fontSize:25,fontWeight:FontWeight.w700,color:heading))]),
+      actions:[if(keyboardOpen)IconButton(tooltip:'收起键盘',onPressed:()=>FocusManager.instance.primaryFocus?.unfocus(),icon:Icon(Icons.keyboard_hide_outlined,color:accent)),if(developmentSettings&&!showingSettings)Padding(padding:const EdgeInsets.only(right:6),child:IconButton(tooltip:'设置',onPressed:openSettings,icon:Icon(Icons.settings_outlined,color:accent,size:22)))]),
     body:SafeArea(child:GestureDetector(behavior:HitTestBehavior.translucent,onTap:()=>FocusManager.instance.primaryFocus?.unfocus(),child:Column(children:[
       Expanded(child:showingSettings?settingsPage():IndexedStack(index:tab,children:[createPage(),worksPage(),lyricsPage()])),
       if(!showingSettings&&tab==1&&!keyboardOpen&&playing!=null && works.any((w)=>w['file']==playing)) Padding(padding:const EdgeInsets.fromLTRB(16,4,16,4),child:panel(Row(children:[
@@ -1301,15 +1301,15 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         StreamBuilder<PlayerState>(stream:player.playerStateStream,builder:(c,s)=>IconButton(onPressed:()=>play(works.firstWhere((w)=>w['file']==playing)),icon:Icon(s.data?.playing==true && s.data?.processingState!=ProcessingState.completed?Icons.pause_circle:Icons.play_circle,color:accent)))
       ])))
     ]))),
-    bottomNavigationBar:keyboardOpen||showingSettings||(tab==0&&customCreation)?null:SafeArea(top:false,child:Padding(padding:const EdgeInsets.fromLTRB(16,3,16,5),
+    bottomNavigationBar:keyboardOpen||showingSettings||(tab==0&&customCreation)?null:SafeArea(top:false,child:Padding(padding:const EdgeInsets.fromLTRB(20,3,20,5),
       child:ClipRRect(borderRadius:BorderRadius.circular(23),child:BackdropFilter(filter:ui.ImageFilter.blur(sigmaX:18,sigmaY:18),child:Material(color:Colors.white.withValues(alpha:.78),borderRadius:BorderRadius.circular(23),elevation:0,
         child:Row(children:[
-          for(final entry in [(Icons.auto_awesome_outlined,'创作'),(Icons.library_music_outlined,'作品'),(Icons.edit_note_rounded,'AI 写歌词')].asMap().entries)
+          for(final entry in [(Icons.auto_awesome_outlined,'创作'),(Icons.music_note_outlined,'作品'),(Icons.edit_note_rounded,'AI 写歌词')].asMap().entries)
             Expanded(child:Semantics(button:true,selected:tab==entry.key,child:InkWell(
               borderRadius:BorderRadius.circular(20),onTap:(){ FocusManager.instance.primaryFocus?.unfocus(); setState(()=>tab=entry.key); },
               child:Padding(padding:const EdgeInsets.symmetric(vertical:9),child:Column(mainAxisSize:MainAxisSize.min,children:[
-                Icon(entry.value.$1,size:24,color:tab==entry.key?accent:subtle),
-                SizedBox(height:3),Text(entry.value.$2,style:TextStyle(fontSize:11,fontWeight:tab==entry.key?FontWeight.w600:FontWeight.w400,color:tab==entry.key?accent:subtle))
+                _MuseHomeIcon(icon:entry.value.$1,size:21,color:tab==entry.key?accent:subtle),
+                SizedBox(height:4),Text(entry.value.$2,style:TextStyle(fontSize:12,fontWeight:FontWeight.w400,color:tab==entry.key?accent:subtle))
               ])))))
         ]))))))); 
   @override void dispose(){ WidgetsBinding.instance.removeObserver(this); connectionTimer?.cancel(); remoteAddress.dispose(); draftTimer?.cancel(); author.dispose();lyricTopic.dispose();lyricCustom.dispose();lyricOutput.dispose(); indexSub?.cancel(); durationSaveSub?.cancel(); currentTrack.dispose(); player.dispose(); search.dispose(); adminKey.dispose(); songName.dispose(); idea.dispose();themeTopic.dispose(); prompt.dispose();lyrics.dispose();custom.dispose();address.dispose();token.dispose();super.dispose(); }
@@ -1326,14 +1326,73 @@ class _MuseWaveState extends State<MuseWave> with SingleTickerProviderStateMixin
   @override void dispose(){anim.dispose();super.dispose();}
 }
 
+// Consistent thin, rounded outlines for the approved home and tab artwork.
+class _MuseHomeIcon extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final double size;
+  const _MuseHomeIcon({required this.icon,required this.color,this.size=22});
+  @override Widget build(BuildContext context) {
+    if(icon!=Icons.nightlight_round && icon!=Icons.location_city_outlined &&
+       icon!=Icons.music_note_outlined && icon!=Icons.favorite_border &&
+       icon!=Icons.auto_awesome_outlined && icon!=Icons.edit_note_rounded) {
+      return Icon(icon,color:color,size:size);
+    }
+    return SizedBox.square(dimension:size,child:CustomPaint(painter:_MuseHomeIconPainter(icon,color)));
+  }
+}
+class _MuseHomeIconPainter extends CustomPainter {
+  final IconData icon;
+  final Color color;
+  const _MuseHomeIconPainter(this.icon,this.color);
+  @override void paint(Canvas canvas,Size size) {
+    canvas.save();
+    canvas.scale(size.width/24,size.height/24);
+    final p=Paint()..color=color..style=PaintingStyle.stroke..strokeWidth=1.7
+      ..strokeCap=StrokeCap.round..strokeJoin=StrokeJoin.round;
+    if(icon==Icons.nightlight_round) {
+      canvas.drawPath(Path()..moveTo(13,3)..cubicTo(5,2,1,11,5,17)
+        ..cubicTo(9,23,17,22,21,16)..cubicTo(12,18,7,10,13,3)..close(),p);
+    } else if(icon==Icons.location_city_outlined) {
+      canvas.drawPath(Path()..moveTo(2,21)..lineTo(22,21)
+        ..moveTo(4,21)..lineTo(4,5)..quadraticBezierTo(4,3,6,3)
+        ..lineTo(11,3)..quadraticBezierTo(13,3,13,5)..lineTo(13,21)
+        ..moveTo(13,9)..lineTo(18,9)..quadraticBezierTo(20,9,20,11)..lineTo(20,21)
+        ..moveTo(8,21)..lineTo(8,16)..lineTo(10,16)..lineTo(10,21),p);
+    } else if(icon==Icons.music_note_outlined) {
+      canvas.drawOval(const Rect.fromLTWH(4,15,7,6),p);
+      canvas.drawPath(Path()..moveTo(11,18)..lineTo(11,3)..quadraticBezierTo(15,6,20,7),p);
+    } else if(icon==Icons.favorite_border) {
+      canvas.drawPath(Path()..moveTo(12,21)..cubicTo(8,17,2,13,2,8)
+        ..cubicTo(2,2,9,2,12,7)..cubicTo(15,2,22,2,22,8)
+        ..cubicTo(22,13,16,17,12,21)..close(),p);
+    } else if(icon==Icons.auto_awesome_outlined) {
+      canvas.drawPath(Path()..moveTo(10,3)..quadraticBezierTo(11,9,18,11)
+        ..quadraticBezierTo(11,12,10,20)..quadraticBezierTo(8,12,2,11)
+        ..quadraticBezierTo(8,9,10,3)..close(),p);
+      canvas.drawCircle(const Offset(20,4),1.8,p);
+    } else {
+      canvas.drawPath(Path()..moveTo(17,12)..lineTo(17,19)..quadraticBezierTo(17,21,15,21)
+        ..lineTo(5,21)..quadraticBezierTo(3,21,3,19)..lineTo(3,8)
+        ..quadraticBezierTo(3,6,5,6)..lineTo(11,6),p);
+      canvas.drawPath(Path()..moveTo(8,16)..lineTo(9,12)..lineTo(18,3)
+        ..quadraticBezierTo(19,2,21,4)..quadraticBezierTo(22,5,21,6)
+        ..lineTo(12,15)..close(),p);
+    }
+    canvas.restore();
+  }
+  @override bool shouldRepaint(covariant _MuseHomeIconPainter oldDelegate) =>
+    oldDelegate.icon!=icon || oldDelegate.color!=color;
+}
+
 class _MuseBanner extends StatelessWidget{
   const _MuseBanner();
   @override Widget build(BuildContext context)=>ClipRRect(borderRadius:BorderRadius.circular(22),child:AspectRatio(aspectRatio:2.36,child:Stack(fit:StackFit.expand,children:[
     const CustomPaint(painter:_BannerArt()),
     Align(alignment:Alignment.centerLeft,child:Padding(padding:const EdgeInsets.symmetric(horizontal:18),child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
-      const Text('MUSE STUDIO',style:TextStyle(color:Color(0xffdcc4ff),fontSize:10,letterSpacing:2.6,fontWeight:FontWeight.w600)),
+      const Text('MUSE STUDIO',style:TextStyle(color:Color(0xffdcc4ff),fontSize:10,letterSpacing:2.6,fontWeight:FontWeight.w400)),
       const SizedBox(height:8),
-      const Text('让灵感成为音乐',style:TextStyle(color:Colors.white,fontSize:22,fontWeight:FontWeight.w700)),
+      const Text('让灵感成为音乐',style:TextStyle(color:Colors.white,fontSize:20,fontWeight:FontWeight.w500)),
       const SizedBox(height:6),
       const Text('属于你的 AI 音乐工作室',style:TextStyle(color:Color(0xffead9ff),fontSize:11)),
     ])))
@@ -1346,11 +1405,11 @@ class _BannerArt extends CustomPainter{
     final rect=Offset.zero&size;
     canvas.drawRect(rect,Paint()..shader=const LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[Color(0xff29144f),Color(0xff6c3ab6),Color(0xffa77aed)]).createShader(rect));
     for(var i=0;i<14;i++){
-      final y=h*(.55+i*.033);
+      final y=h*(.52+i*.034);
       final path=Path()..moveTo(-10,y)..cubicTo(w*.28,y-h*.6,w*.48,y+h*.35,w*.65,y-h*.05)..cubicTo(w*.82,y-h*.5,w*.94,y+h*.2,w+10,y-h*.18);
-      canvas.drawPath(path,Paint()..color=const Color(0xffd8b9ff).withValues(alpha:.16)..style=PaintingStyle.stroke..strokeWidth=1);
+      canvas.drawPath(path,Paint()..color=const Color(0xffd8b9ff).withValues(alpha:.13)..style=PaintingStyle.stroke..strokeWidth=.8);
     }
-    final center=Offset(w*.8,h*.49),r=h*.39;
+    final center=Offset(w*.8,h*.49),r=h*.395;
     canvas.drawCircle(center,r*1.24,Paint()..shader=RadialGradient(colors:[const Color(0xffdabfff).withValues(alpha:.42),Colors.transparent]).createShader(Rect.fromCircle(center:center,radius:r*1.24)));
     canvas.drawCircle(center,r,Paint()..shader=const RadialGradient(colors:[Color(0xffcebbfc),Color(0xff9865df),Color(0xff392064)]).createShader(Rect.fromCircle(center:center,radius:r)));
     for(var i=1;i<9;i++){canvas.drawCircle(center,r*i/9,Paint()..color=Colors.white.withValues(alpha:.24)..style=PaintingStyle.stroke..strokeWidth=.8);}
