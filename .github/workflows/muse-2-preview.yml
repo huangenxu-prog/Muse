@@ -1,0 +1,110 @@
+name: MUSE 2.0 experience preview
+on:
+  push:
+    branches: [feature/muse-2-experience]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: muse-mobile-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  mobile:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: android
+          - os: macos-15
+            target: ios
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.32.8'
+          channel: stable
+          cache: true
+      - if: matrix.target == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Generate native project
+        shell: bash
+        run: |
+          flutter create --platforms=android,ios --org com.museai --project-name muse --no-pub "$RUNNER_TEMP/muse"
+          cp pubspec.yaml "$RUNNER_TEMP/muse/"
+          cp -R lib/. "$RUNNER_TEMP/muse/lib/"
+          rm -f "$RUNNER_TEMP/muse/test/widget_test.dart"
+          cp -R test/. "$RUNNER_TEMP/muse/test/"
+          cd "$RUNNER_TEMP/muse"
+          python3 - <<'PY'
+          import pathlib, plistlib, xml.etree.ElementTree as ET
+          path=pathlib.Path("ios/Runner/Info.plist")
+          p=plistlib.loads(path.read_bytes())
+          p["CFBundleDisplayName"]="MUSE"
+          p["UIBackgroundModes"]=["audio"]
+          p["NSLocalNetworkUsageDescription"]="MUSE connects to your ACE-Step server on your local network."
+          p["NSAppTransportSecurity"]={"NSAllowsArbitraryLoads":True,"NSAllowsLocalNetworking":True}
+          path.write_bytes(plistlib.dumps(p))
+          path=pathlib.Path("android/app/src/main/AndroidManifest.xml")
+          ns="http://schemas.android.com/apk/res/android"
+          ET.register_namespace("android",ns)
+          t=ET.parse(path)
+          root=t.getroot()
+          root.insert(0, ET.Element("uses-permission",{"{"+ns+"}name":"android.permission.INTERNET"}))
+          app=root.find("application")
+          app.set("{"+ns+"}label","MUSE")
+          app.set("{"+ns+"}usesCleartextTraffic","true")
+          app.set("{"+ns+"}allowBackup","false")
+          for perm in ("WAKE_LOCK","FOREGROUND_SERVICE","FOREGROUND_SERVICE_MEDIA_PLAYBACK"):
+              root.insert(0, ET.Element("uses-permission",{"{"+ns+"}name":"android.permission."+perm}))
+          a=lambda n:"{"+ns+"}"+n
+          svc=ET.SubElement(app,"service",{a("name"):"com.ryanheise.audioservice.AudioService",a("foregroundServiceType"):"mediaPlayback",a("exported"):"true"})
+          ET.SubElement(ET.SubElement(svc,"intent-filter"),"action",{a("name"):"android.media.browse.MediaBrowserService"})
+          recv=ET.SubElement(app,"receiver",{a("name"):"com.ryanheise.audioservice.MediaButtonReceiver",a("exported"):"true"})
+          ET.SubElement(ET.SubElement(recv,"intent-filter"),"action",{a("name"):"android.intent.action.MEDIA_BUTTON"})
+          activity=next(pathlib.Path("android/app/src/main/kotlin").rglob("MainActivity.kt"))
+          activity.write_text(activity.read_text().replace("import io.flutter.embedding.android.FlutterActivity","import com.ryanheise.audioservice.AudioServiceActivity").replace(": FlutterActivity()",": AudioServiceActivity()"))
+          t.write(path,encoding="utf-8",xml_declaration=True)
+          PY
+      - name: Generate approved MUSE app icons
+        working-directory: ${{ runner.temp }}/muse
+        shell: bash
+        run: |
+          if [ ! -f "$GITHUB_WORKSPACE/MUSE-icon.png" ]; then
+            echo "::warning::MUSE-icon.png not uploaded; using temporary default icon."
+            exit 0
+          fi
+          cp "$GITHUB_WORKSPACE/MUSE-icon.png" MUSE-icon.png
+          flutter pub add --dev flutter_launcher_icons:0.14.4
+          printf '%s\n' 'flutter_launcher_icons:' '  android: true' '  ios: true' '  image_path: "MUSE-icon.png"' '  remove_alpha_ios: true' > flutter_launcher_icons.yaml
+          dart run flutter_launcher_icons
+      - name: Analyze and test
+        working-directory: ${{ runner.temp }}/muse
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+          flutter test
+      - name: Build Android APK
+        if: matrix.target == 'android'
+        working-directory: ${{ runner.temp }}/muse
+        run: |
+          flutter build apk --release
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/dist/MUSE.apk"
+      - name: Build unsigned iOS IPA
+        if: matrix.target == 'ios'
+        working-directory: ${{ runner.temp }}/muse
+        run: |
+          flutter build ios --release --no-codesign
+          mkdir -p "$GITHUB_WORKSPACE/dist" Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry "$GITHUB_WORKSPACE/dist/MUSE-unsigned.ipa" Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MUSE-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error

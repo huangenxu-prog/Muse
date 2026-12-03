@@ -1,0 +1,3 @@
+# MUSE 2.0 preview
+Approved inspiration homepage, preserved custom form, completed-work cover and native audio share/export, work detail actions, version grouping by stable identity. Quick creation uses sequential lyrics and music APIs; the music ID is preallocated, and music intent is persisted before clearing the lyric intent. Existing drafts and works remain readable. No server or network changes.
+Preview limitations: covers use a local template; share/export uses native audio sharing. Timed-lyrics 9:16 video is not implemented. Real-device integration acceptance required, including interrupted handoffs, cancellation and playback.
