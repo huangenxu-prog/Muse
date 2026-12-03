@@ -35,8 +35,12 @@ class _HoldToCancelState extends State<HoldToCancel> with SingleTickerProviderSt
     onPointerMove:(event){if(event.pointer!=pointer)return;final box=context.findRenderObject();if(start==null||(event.localPosition-start!).distance>22||(box is RenderBox&&!(Offset.zero&box.size).contains(event.localPosition)))_reset();},
     child:AnimatedBuilder(animation:progress,builder:(context,_){
       final active=progress.value>0&&progress.value<1;
-      final color=widget.enabled?const Color(0xffb87985):const Color(0xffa99eac);
-      return Container(height:48,alignment:Alignment.center,child:Row(mainAxisSize:MainAxisSize.min,children:[
+      final color=widget.enabled?const Color(0xff8063a8):const Color(0xffa99eac);
+      return Container(height:44,alignment:Alignment.center,
+        decoration:BoxDecoration(borderRadius:BorderRadius.circular(24),
+          border:Border.all(color:const Color(0xffddd1ec)),
+          color:active?const Color(0xffeee7f7):Colors.transparent),
+        child:Row(mainAxisSize:MainAxisSize.min,children:[
         SizedBox(width:18,height:18,child:active?CircularProgressIndicator(value:progress.value,strokeWidth:2,color:color,backgroundColor:color.withValues(alpha:.17)):Icon(Icons.touch_app_outlined,size:17,color:color)),
         const SizedBox(width:7),
         Text(active?'继续按住 ${(5*(1-progress.value)).ceil()} 秒':widget.label,style:TextStyle(color:color,fontSize:13,fontWeight:FontWeight.w500))
