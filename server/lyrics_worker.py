@@ -38,7 +38,7 @@ def health():
 @app.post("/v1/muse/lyrics")
 def lyrics(body:LyricsRequest,authorization:str=Header(default="")):
     if ACCESS and not secrets.compare_digest(authorization,"Bearer "+ACCESS):raise HTTPException(401)
-    query=f"创作原创中文歌词。主题：{body.prompt}。风格：{body.style}。歌曲时长：{body.duration}秒。人声：{body.voice}。请控制歌词长度，使用清晰的主歌和副歌结构。"
+    query=f"创作原创中文歌词。主题：{body.prompt}。风格：{body.style}。歌曲时长：{body.duration}秒。人声：{body.voice}。请控制歌词长度，使用清晰的主歌和副歌结构。歌词正文必须使用中文汉字，不要输出拼音、数字声调或发音标注。"
     result=app.state.create_sample(llm_handler=app.state.handler,query=query,instrumental=False,vocal_language="zh")
     text=result.lyrics
     if not result.success or not text or text.strip().lower() in ("[inst]","[instrumental]"):
