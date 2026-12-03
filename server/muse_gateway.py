@@ -22,11 +22,13 @@ from pydantic import BaseModel, Field
 
 HERE=Path(__file__).resolve().parent
 ROOT=Path(os.environ.get("MUSE_ACE_ROOT", str(HERE))).resolve()
+MAC_PROFILE=os.environ.get("MUSE_MAC_PROFILE")=="1"
 DATA=ROOT/"muse_data"
-DATA.mkdir(exist_ok=True)
+DATA.mkdir(mode=0o700,exist_ok=True)
+if MAC_PROFILE: DATA.chmod(0o700)
 AUDIO=DATA/"audio"
 AUDIO.mkdir(exist_ok=True)
-GGUF=DATA/"lyrics_models"
+GGUF=Path(os.environ.get("MUSE_GGUF_DIR",str(DATA/"lyrics_models"))).resolve() if MAC_PROFILE else DATA/"lyrics_models"
 LLAMA=DATA/"llama_cpp"
 CONFIG=DATA/"config.json"
 GOOD=DATA/"last_good_config.json"
@@ -34,9 +36,14 @@ STATE=DATA/"jobs.json"
 KEYFILE=DATA/"admin_key.txt"
 if not KEYFILE.exists():
     KEYFILE.write_text(secrets.token_urlsafe(32),encoding="utf-8")
+if MAC_PROFILE: KEYFILE.chmod(0o600)
 ADMIN=KEYFILE.read_text(encoding="utf-8").strip()
 ACCESS=os.environ.get("ACESTEP_API_KEY","")
 DEFAULT={"music_model":"acestep-v15-turbo","lyrics_model":"acestep-5Hz-lm-0.6B","device":"cpu","dtype":"float32","offload":False,"dit_offload":False,"queue_limit":1,"audio_format":"wav","steps":8}
+if MAC_PROFILE:
+    if not ACCESS or not os.environ.get("MUSE_API_KEY_FILE"):
+        raise RuntimeError("Mac MUSE 必须配置访问密钥文件")
+    DEFAULT.update(device="auto",dtype="auto",lyrics_model=os.environ.get("MUSE_MAC_LYRICS_MODEL","off"))
 def read(path,default):
     try: return json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError: return default
@@ -101,6 +108,11 @@ def gguf_model(cfg):
     if not model.is_file():raise RuntimeError("GGUF 歌词模型未安装")
     return model
 def llama_executable():
+    override=os.environ.get("MUSE_LLAMA_SERVER") if MAC_PROFILE else None
+    if override:
+        p=Path(override).resolve()
+        if not p.is_file() or not os.access(p,os.X_OK):raise RuntimeError("llama-server 不可执行")
+        return p
     files=list(LLAMA.rglob("llama-server.exe" if os.name=="nt" else "llama-server"))
     if not files:raise RuntimeError("llama.cpp 未安装，请运行安装脚本")
     return files[0]
@@ -115,12 +127,26 @@ def ensure_engine(j):
             ACESTEP_LM_DEVICE=cfg["device"],ACESTEP_OFFLOAD_TO_CPU=str(cfg["offload"]).lower(),
             ACESTEP_OFFLOAD_DIT_TO_CPU=str(cfg["dit_offload"]).lower(),ACESTEP_QUEUE_WORKERS="1",
             ACESTEP_API_WORKERS="1")
+        if MAC_PROFILE:
+            env.update(ACESTEP_LM_BACKEND="mlx",TOKENIZERS_PARALLELISM="false",
+                PYTHONPATH=str(ROOT)+(os.pathsep+env["PYTHONPATH"] if env.get("PYTHONPATH") else ""))
+            if j["kind"]=="music":
+                env["ACESTEP_LM_MODEL_PATH"]="acestep-5Hz-lm-1.7B"
         model=gguf_model(cfg) if j["kind"]=="lyrics" else None
         if model:
             exe=llama_executable()
             command=[str(exe),"-m",str(model),"--host","127.0.0.1","--port","8002","-ngl","0","-t",str(min(4,os.cpu_count() or 1)),"-c","2048","-np","1"]
-            if ACCESS:command+=["--api-key",ACCESS]
+            if MAC_PROFILE:
+                command[command.index("-ngl")+1]="99" if cfg["device"]!="cpu" else "0"
+                # The access key is read from a 0600 file; never place it in argv.
+                command+=["--api-key-file",os.environ["MUSE_API_KEY_FILE"]]
+            elif ACCESS:command+=["--api-key",ACCESS]
             cwd=exe.parent
+        elif MAC_PROFILE and j["kind"]=="music":
+            # Use the installed official API entry point, not the Windows CPU wrapper
+            # or the upstream installer/update shell script.
+            command=[sys.executable,str(ROOT/"acestep"/"api_server.py"),"--host","127.0.0.1","--port","8002"]
+            cwd=ROOT
         else:
             command=[sys.executable,str(HERE/("lyrics_worker.py" if j["kind"]=="lyrics" else "start_muse.py"))]
             cwd=ROOT
@@ -304,7 +330,8 @@ def submit(kind,payload,request_id=None):
         queue.append(ident);save();cv.notify_all()
         return envelope({"task_id":ident})
 @app.get("/health")
-def health():
+def health(authorization:str=Header(default="")):
+    if MAC_PROFILE: auth(authorization)
     # Gateway readiness is different from lazy-loaded model readiness.
     return envelope({"status":"ok","service":"MUSE","models_initialized":bool(engine_health.get("models_initialized") and child and child.poll() is None),"llm_initialized":bool(engine_health.get("llm_initialized") and child and child.poll() is None),"gateway":True,"idempotent_submit":True,"single_task":True,"llm_configured":config["lyrics_model"]!="off"})
 @app.get("/v1/muse/stats")
@@ -385,4 +412,4 @@ def set_config(body:dict,authorization:str=Header(default="")):
         return envelope({"config":dict(config),"message":"配置已保存，下次任务加载"})
 if __name__=="__main__":
     import uvicorn
-    uvicorn.run(app,host="0.0.0.0",port=8001,workers=1)
+    uvicorn.run(app,host=os.environ.get("MUSE_GATEWAY_BIND","127.0.0.1") if MAC_PROFILE else "0.0.0.0",port=8001,workers=1)

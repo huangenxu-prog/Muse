@@ -53,6 +53,43 @@ class QueueTest(unittest.TestCase):
                     self.assertTrue(cmd[1].endswith("lyrics_worker.py" if kind=="lyrics" else "start_muse.py"))
                     self.assertEqual(popen.call_args.kwargs["env"]["ACESTEP_INIT_LLM"],"false")
             finally:g.child=None;g.engine_health={}
+    def test_mac_music_uses_official_api_and_mlx(self):
+        class FakeChild:
+            def poll(self):return None
+        j={"kind":"music","config":{**g.DEFAULT,"device":"auto","dtype":"auto","lyrics_model":"gguf:test.gguf"},"state":"running"}
+        response={"models_initialized":True,"loaded_model":"acestep-v15-turbo"}
+        g.child=None
+        try:
+            with patch.object(g,"MAC_PROFILE",True),patch.object(g,"stop",False),patch.object(g.subprocess,"Popen",return_value=FakeChild()) as popen,patch.object(g,"rpc",return_value=response):
+                self.assertEqual(g.ensure_engine(j),response)
+                self.assertEqual(popen.call_args.args[0],[sys.executable,str(g.ROOT/"acestep"/"api_server.py"),"--host","127.0.0.1","--port","8002"])
+                env=popen.call_args.kwargs["env"]
+                self.assertEqual(env["ACESTEP_LM_BACKEND"],"mlx")
+                self.assertEqual(env["ACESTEP_DEVICE"],"auto")
+                self.assertEqual(env["ACESTEP_INIT_LLM"],"false")
+                self.assertEqual(env["ACESTEP_LM_MODEL_PATH"],"acestep-5Hz-lm-1.7B")
+        finally:g.child=None;g.engine_health={}
+
+    def test_mac_lyrics_uses_metal_and_key_file(self):
+        class FakeChild:
+            def poll(self):return None
+        j={"kind":"lyrics","config":{**g.DEFAULT,"device":"auto","lyrics_model":"gguf:test.gguf"},"state":"running"}
+        g.child=None
+        try:
+            with patch.object(g,"MAC_PROFILE",True),patch.object(g,"stop",False),patch.object(g,"ACCESS","private-test-secret"),patch.dict(os.environ,{"MUSE_API_KEY_FILE":"/private/key.txt"}),patch.object(g,"gguf_model",return_value=g.ROOT/"test.gguf"),patch.object(g,"llama_executable",return_value=g.ROOT/"llama-server"),patch.object(g.subprocess,"Popen",return_value=FakeChild()) as popen,patch.object(g,"rpc",return_value={"status":"ok"}):
+                self.assertTrue(g.ensure_engine(j)["llm_initialized"])
+                cmd=popen.call_args.args[0]
+                self.assertEqual(cmd[cmd.index("-ngl")+1],"99")
+                self.assertEqual(cmd[cmd.index("--api-key-file")+1],"/private/key.txt")
+                self.assertNotIn("private-test-secret",cmd)
+        finally:g.child=None;g.engine_health={}
+
+    def test_mac_health_requires_access_key(self):
+        with patch.object(g,"MAC_PROFILE",True),patch.object(g,"ACCESS","test-secret"):
+            with TestClient(g.app) as c:
+                self.assertEqual(c.get("/health").status_code,401)
+                self.assertTrue(c.get("/health",headers={"Authorization":"Bearer test-secret"}).json()["data"]["gateway"])
+
     def test_gguf_lyrics_only_completion(self):
         j={"kind":"lyrics","config":{**g.DEFAULT,"lyrics_model":"gguf:test.gguf"},"state":"running","payload":{"prompt":"开心","duration":30}}
         with patch.object(g,"stop",False),patch.object(g,"rpc",return_value={"choices":[{"message":{"content":"[Verse]\\n今天很开心"}}]}) as rpc:
