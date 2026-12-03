@@ -1127,6 +1127,29 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       for(final item in playbackQueue)ListTile(title:Text(item['name'].toString(),style:TextStyle(color:heading)),subtitle:Text(workVersion(item),style:TextStyle(color:muted)),trailing:Icon(item['file']==playing?Icons.graphic_eq:Icons.play_circle_outline,color:accent),onTap:(){Navigator.pop(c);if(item['file']!=playing)unawaited(play(item));})
     ])));
   }
+  Future<void> showFullLyrics(BuildContext context,Map<String,dynamic> initial) async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder:(route)=>Scaffold(
+      backgroundColor:pageBg,
+      appBar:AppBar(backgroundColor:pageBg,surfaceTintColor:Colors.transparent,centerTitle:true,
+        automaticallyImplyLeading:false,leadingWidth:104,
+        leading:TextButton.icon(
+          onPressed:()=>Navigator.pop(route),
+          style:TextButton.styleFrom(foregroundColor:accent,padding:const EdgeInsets.symmetric(horizontal:8)),
+          icon:const Icon(Icons.chevron_left,size:20),
+          label:const Text('返回播放',style:TextStyle(fontSize:13))),
+        title:Text('完整歌词',style:TextStyle(color:heading,fontSize:17,fontWeight:FontWeight.w500)),
+        actions:[IconButton(tooltip:'关闭歌词',onPressed:()=>Navigator.pop(route),icon:Icon(Icons.close,color:muted,size:22))]),
+      body:ValueListenableBuilder<Map<String,dynamic>?>(valueListenable:currentTrack,builder:(c,track,_){
+        final item=track??initial;
+        final plain=(item['lyrics']??'').toString().replaceAll(RegExp(r'^\[[^\]]+\]\s*',multiLine:true),'').trim();
+        return SafeArea(child:ListView(key:ValueKey(item['file']),padding:const EdgeInsets.fromLTRB(24,18,24,28),children:[
+          Text(item['name'].toString(),textAlign:TextAlign.center,style:TextStyle(color:heading,fontSize:20,fontWeight:FontWeight.w500)),
+          const SizedBox(height:18),
+          SelectableText(plain.isEmpty?'暂无歌词':plain,textAlign:TextAlign.center,style:TextStyle(fontSize:17,height:2,color:heading))
+        ]));
+      })
+    )));
+  }
   Future<void> showPlayer(Map<String,dynamic> w) async {
     if(playing!=w['file']) { unawaited(play(w)); }
     await Navigator.push<void>(context,MaterialPageRoute(builder:(ctx)=>Scaffold(
@@ -1151,10 +1174,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           const SizedBox(height:25),
           if(plain.isEmpty)Center(child:Text('纯音乐',style:TextStyle(color:muted)))else...[
             Text(lines,textAlign:TextAlign.center,style:TextStyle(fontSize:15,height:1.9,color:muted)),
-            Center(child:customInlineAction('查看完整歌词',()=>showModalBottomSheet<void>(context:ctx,isScrollControlled:true,backgroundColor:pageBg,showDragHandle:true,builder:(c)=>SafeArea(child:ListView(shrinkWrap:true,padding:const EdgeInsets.all(24),children:[
-              Text(item['name'].toString(),textAlign:TextAlign.center,style:TextStyle(color:heading,fontSize:20,fontWeight:FontWeight.w500)),
-              const SizedBox(height:18),SelectableText(plain,textAlign:TextAlign.center,style:TextStyle(fontSize:17,height:2,color:heading))
-            ]))))),
+            Center(child:customInlineAction('查看完整歌词',()=>showFullLyrics(ctx,item))),
           ],
           const SizedBox(height:10),
           StreamBuilder<Duration>(stream:player.positionStream,builder:(c,s){
