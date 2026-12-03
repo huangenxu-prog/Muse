@@ -133,7 +133,7 @@ class _ShareVideoState extends State<ShareVideoPage>{
     if(chosen!=null&&mounted)setState((){if(start!=chosen.$1||clip!=chosen.$2)invalidateVideo();start=chosen.$1;clip=chosen.$2;});
   }
   @override void dispose(){previewTimer?.cancel();scroll.dispose();if(previewing)unawaited(widget.stopPreview());super.dispose();}
-  Widget rowCard(Widget child)=>Container(padding:const EdgeInsets.symmetric(horizontal:14,vertical:4),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(18)),child:child);
+  Widget rowCard(Widget child)=>Container(padding:const EdgeInsets.symmetric(horizontal:14,vertical:4),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(18)),foregroundDecoration:BoxDecoration(borderRadius:BorderRadius.circular(18),border:Border.all(color:const Color(0xffeee9f4),width:.65)),child:child);
   Widget option(String label,Widget trailing,{String? detail,VoidCallback? tap})=>InkWell(
     onTap:tap,child:Padding(padding:const EdgeInsets.symmetric(vertical:15),child:Row(children:[
       Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
@@ -144,7 +144,7 @@ class _ShareVideoState extends State<ShareVideoPage>{
   Widget poster(){
     return Center(child:LayoutBuilder(builder:(c,box){
       final w=math.min(box.maxWidth*.75,246.0);
-      return ClipRRect(borderRadius:BorderRadius.circular(12),child:RepaintBoundary(key:posterKey,child:SizedBox(width:w,height:w*16/9,child:Stack(fit:StackFit.expand,children:[
+      return DecoratedBox(decoration:BoxDecoration(borderRadius:BorderRadius.circular(14),boxShadow:const [BoxShadow(color:Color(0x223b246a),blurRadius:16,offset:Offset(0,7))]),child:ClipRRect(borderRadius:BorderRadius.circular(14),child:RepaintBoundary(key:posterKey,child:SizedBox(width:w,height:w*16/9,child:Stack(fit:StackFit.expand,children:[
         CustomPaint(painter:_PosterArt(theme)),
         if(customPath!=null&&theme==3)Image.file(File(customPath!),fit:BoxFit.cover),
         if(customPath!=null&&theme==3)const ColoredBox(color:Color(0x55000000)),
@@ -165,7 +165,7 @@ class _ShareVideoState extends State<ShareVideoPage>{
           const Text('MUSE',style:TextStyle(color:Color(0xfff3e9fc),letterSpacing:3,fontSize:12)),
           const SizedBox(height:3),const Text('AI 辅助创作',style:TextStyle(color:Color(0xffb8a9c7),fontSize:7))
         ]))
-      ]))));
+      ])))));
     }));
   }
   void requestClose(){
@@ -187,7 +187,7 @@ class _ShareVideoState extends State<ShareVideoPage>{
       const SizedBox(height:16),rowCard(Column(children:[
         option('显示动态歌词',const Icon(Icons.radio_button_unchecked,color:_subtle,size:23),detail:'这首歌暂不支持歌词跟随音乐显示'),
         const Divider(height:1,thickness:.7,color:Color(0xffeee8f3)),
-        option('显示创作者署名',Icon(author?Icons.check_circle:Icons.radio_button_unchecked,color:author?const Color(0xff242027):_subtle,size:23),tap:busy?null:()=>setState((){author=!author;invalidateVideo();})),
+        option('显示创作者署名',Icon(author?Icons.check_circle:Icons.radio_button_unchecked,color:author?_purple:_subtle,size:23),tap:busy?null:()=>setState((){author=!author;invalidateVideo();})),
         const Divider(height:1,thickness:.7,color:Color(0xffeee8f3)),
         option('选择分享片段',Row(mainAxisSize:MainAxisSize.min,children:[
           Text(loading?'读取中':total<=0?'不可用':length>=total?'完整版':'${length.round()} 秒',style:const TextStyle(color:_muted,fontSize:15)),const SizedBox(width:5),const Icon(Icons.chevron_right,color:_subtle,size:18)
@@ -207,8 +207,8 @@ class _ShareVideoState extends State<ShareVideoPage>{
     ])))));
 }
 Widget _mediaPrimary(String label,IconData icon,VoidCallback? action)=>SizedBox(width:double.infinity,height:54,child:FilledButton.icon(
-  style:FilledButton.styleFrom(backgroundColor:_purple,foregroundColor:Colors.white,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),
-  onPressed:action,icon:Icon(icon,size:20),label:Text(label,style:const TextStyle(fontSize:16,fontWeight:FontWeight.w400))));
+  style:FilledButton.styleFrom(backgroundColor:_purple,foregroundColor:Colors.white,disabledBackgroundColor:const Color(0xffe6deef),disabledForegroundColor:const Color(0xff9585ad),elevation:0,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18))),
+  onPressed:action,icon:Icon(icon,size:19),label:Text(label,style:const TextStyle(fontSize:16,fontWeight:FontWeight.w500))));
 class _ClipSelectionPage extends StatefulWidget{
   final String title;
   final double total,start,length;
@@ -245,18 +245,18 @@ class _ClipSelectionPageState extends State<_ClipSelectionPage>{
     appBar:AppBar(backgroundColor:_pale,surfaceTintColor:Colors.transparent,centerTitle:true,leading:IconButton(tooltip:'返回分享',onPressed:()=>Navigator.pop(context),icon:const Icon(Icons.arrow_back_ios_new,color:_purple,size:19)),title:const Text('选择精彩片段',style:TextStyle(color:_heading,fontSize:19,fontWeight:FontWeight.w500))),
     body:SafeArea(child:ListView(padding:const EdgeInsets.fromLTRB(20,18,20,24),children:[
       Text(widget.title,textAlign:TextAlign.center,style:const TextStyle(fontSize:16,color:_muted)),
-      const SizedBox(height:10),Text(_clock(start)+' — '+_clock(start+length),textAlign:TextAlign.center,style:const TextStyle(color:_purple,fontSize:29,fontWeight:FontWeight.w500)),
+      const SizedBox(height:10),Text(_clock(start)+' — '+_clock(start+length),textAlign:TextAlign.center,style:const TextStyle(color:_purple,fontSize:29,fontWeight:FontWeight.w600,fontFeatures:[ui.FontFeature.tabularFigures()])),
       const SizedBox(height:24),
       LayoutBuilder(builder:(c,box)=>GestureDetector(onHorizontalDragUpdate:playing?null:(d)=>change(start+d.delta.dx/box.maxWidth*widget.total),
         onTapDown:playing?null:(d)=>change(d.localPosition.dx/box.maxWidth*widget.total-length/2),child:Container(height:76,
           decoration:BoxDecoration(color:const Color(0xffede5f7),borderRadius:BorderRadius.circular(10)),
           child:CustomPaint(painter:_ClipWaveArt(widget.samples,start/widget.total,(start+length)/widget.total),size:const Size(double.infinity,76))))),
       const SizedBox(height:18),
-      SliderTheme(data:SliderTheme.of(context).copyWith(activeTrackColor:const Color(0xff252229),inactiveTrackColor:const Color(0xffded9e4),trackHeight:5,thumbColor:Colors.white,thumbShape:const RoundSliderThumbShape(enabledThumbRadius:11)),child:Slider(value:start,max:math.max(.01,maxStart),onChanged:playing||maxStart<=0?null:change)),
+      SliderTheme(data:SliderTheme.of(context).copyWith(activeTrackColor:_purple,inactiveTrackColor:const Color(0xffe2d9ed),trackHeight:5,thumbColor:Colors.white,thumbShape:const RoundSliderThumbShape(enabledThumbRadius:11)),child:Slider(value:start,max:math.max(.01,maxStart),onChanged:playing||maxStart<=0?null:change)),
       Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[const Text('00:00',style:TextStyle(color:_subtle,fontSize:13)),Text(_clock(widget.total),style:const TextStyle(color:_subtle,fontSize:13))]),
       const SizedBox(height:20),
       Row(children:[for(final choice in [(15.0,'15 秒'),(30.0,'30 秒'),(60.0,'60 秒'),(widget.total,'完整版')])Expanded(child:Padding(padding:const EdgeInsets.symmetric(horizontal:2),child:TextButton(
-        style:TextButton.styleFrom(backgroundColor:(length==choice.$1)?const Color(0xffe5deef):Colors.transparent,foregroundColor:(length==choice.$1)?_heading:_subtle,padding:const EdgeInsets.symmetric(horizontal:2,vertical:10)),
+        style:TextButton.styleFrom(backgroundColor:(length==choice.$1)?_purple:const Color(0xffede5f7),foregroundColor:(length==choice.$1)?Colors.white:_muted,padding:const EdgeInsets.symmetric(horizontal:2,vertical:10)),
         onPressed:playing||choice.$1>widget.total?null:()=>setState((){length=choice.$1;start=start.clamp(0,maxStart).toDouble();}),child:Text(choice.$2,style:const TextStyle(fontSize:13)))))]),
       const SizedBox(height:15),Center(child:IconButton(tooltip:'试听片段',onPressed:preview,icon:Icon(playing?Icons.pause_circle:Icons.play_circle,color:_purple,size:34))),
       if(error!=null)Text(error!,textAlign:TextAlign.center,style:const TextStyle(color:_muted,fontSize:12)),
@@ -373,17 +373,17 @@ class _ExportPageState extends State<ExportPage>{
     final meta=[if(duration is num)_clock(duration.toDouble()),if(style.isNotEmpty)style].join(' · ');
     return PopScope(canPop:!busy,onPopInvokedWithResult:(didPop,_){if(!didPop&&busy)requestClose();},child:Scaffold(backgroundColor:_pale,appBar:AppBar(backgroundColor:_pale,surfaceTintColor:Colors.transparent,automaticallyImplyLeading:false,centerTitle:true,title:const Text('导出作品',style:TextStyle(fontSize:19,color:_heading,fontWeight:FontWeight.w500)),actions:[IconButton(tooltip:'关闭导出',onPressed:requestClose,icon:const Icon(Icons.close,color:_subtle,size:20))]),
       body:SafeArea(child:ListView(padding:const EdgeInsets.fromLTRB(20,22,20,24),children:[
-        Text(widget.work['name'].toString(),textAlign:TextAlign.center,style:const TextStyle(fontSize:23,color:_heading,fontWeight:FontWeight.w600)),
+        Text(widget.work['name'].toString(),textAlign:TextAlign.center,style:const TextStyle(fontSize:23,height:1.25,color:_heading,fontWeight:FontWeight.w600)),
         const SizedBox(height:8),if(meta.isNotEmpty)Text(meta,textAlign:TextAlign.center,style:const TextStyle(color:_muted,fontSize:14)),
         const SizedBox(height:24),
         for(final item in [('MP3 音频',mp3?'日常分享、播放及收藏':'这首歌暂时只能导出 WAV 音频',Icons.music_note_outlined,'audio',mp3),('WAV 音频','保留原始音质，适合收藏',Icons.graphic_eq,'wav',true),('歌词文件','单独保存完整歌词',Icons.description_outlined,'lyrics',true),('歌曲封面','用于音乐发布或个人收藏',Icons.image_outlined,'cover',true)])
-          Padding(padding:const EdgeInsets.only(bottom:12),child:Material(color:Colors.white,borderRadius:BorderRadius.circular(18),child:InkWell(
+          Padding(padding:const EdgeInsets.only(bottom:12),child:Material(color:Colors.white,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18),side:const BorderSide(color:Color(0xffeee9f4),width:.65)),clipBehavior:Clip.antiAlias,child:InkWell(
             borderRadius:BorderRadius.circular(18),onTap:busy||sharing||!item.$5?null:()=>export(item.$4),
             child:Padding(padding:const EdgeInsets.symmetric(horizontal:12,vertical:14),child:Row(children:[
               Container(width:46,height:46,alignment:Alignment.center,decoration:BoxDecoration(color:const Color(0xffede5f7),borderRadius:BorderRadius.circular(13)),child:Icon(item.$3,color:item.$5?_purple:_subtle,size:23)),
               const SizedBox(width:10),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
                 Text(item.$1,style:TextStyle(color:item.$5?_heading:_subtle,fontSize:16,fontWeight:FontWeight.w500)),const SizedBox(height:5),
-                Text(item.$2,style:const TextStyle(color:_muted,fontSize:12))
+                Text(item.$2,style:const TextStyle(color:_muted,fontSize:12,height:1.4))
               ])),const SizedBox(width:6),if(busy&&activeKind==item.$4)const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2,color:_purple))else Icon(Icons.download_outlined,color:item.$5?_purple:_subtle,size:19)
             ]))))),
         _mediaPrimary(busy&&activeKind=='zip'?'正在导出…':'导出完整作品包',Icons.inventory_2_outlined,busy||sharing?null:()=>export('zip')),
