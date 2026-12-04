@@ -6,71 +6,134 @@
       "id": "ballad",
       "name": "抒情流行 Ballad",
       "scene": "失恋、思念、深夜独白、情感爆发",
-      "tags": ["钢琴", "弦乐", "女声", "副歌嘶吼"],
+      "tags": [
+        "钢琴",
+        "弦乐",
+        "女声",
+        "副歌嘶吼"
+      ],
       "default_scene": "Melancholic late-night mood, restrained then cathartic.",
-      "caption": "Heartfelt Mandarin pop ballad, soft piano, sweeping strings, subtle drums. Intimate breathy female vocal in the verses, powerful belting with layered harmonies in the chorus. {scene} Starts with solo piano, builds through strings into an explosive chorus, then strips back to piano for the outro.",
+      "caption": "Mandarin pop ballad, soft piano, expressive strings, restrained drums, intimate lead melody, tender verses, emotionally expansive chorus, clear phrasing, piano-led ending, {scene}.",
       "lyrics": "[Intro - melancholic]\n（钢琴独奏，雨声）\n\n[Verse 1 - whispered]\n把你的名字 写在窗上\n雨一滴一滴 替我收藏\n\n[Pre-Chorus - building energy]\n我以为时间 会很好说话\n可它只让我 更想你啊\n\n[Chorus - explosive - harmonies]\n如果爱是场 迟来的大雨\n就让我淋到 彻底清醒\n就算全世界 都劝我放弃\n我还是要 再喊你一次\n\n[Verse 2 - tender]\n（同上结构，4–6 行）\n\n[Bridge - dreamy - falsetto]\n所有没说完的话…\n\n[Chorus - powerful belting]\n（重复副歌）\n\n[Outro - fading]\n钢琴渐弱，雨还在下",
-      "tips": ["每行 6–10 字，同位置行字数接近", "副歌用短句 + 重复，情绪才能炸开", "Bridge 留白，只说一句没说完的话"]
+      "tips": [
+        "每行 6–10 字，同位置行字数接近",
+        "副歌用短句 + 重复，情绪才能炸开",
+        "Bridge 留白，只说一句没说完的话"
+      ]
     },
     {
       "id": "folk",
       "name": "民谣叙事 Folk",
       "scene": "故事感、旅途、故乡、老朋友、生活碎片",
-      "tags": ["木吉他", "口琴", "男声", "讲故事"],
+      "tags": [
+        "木吉他",
+        "口琴",
+        "男声",
+        "讲故事"
+      ],
       "default_scene": "Nostalgic and plainspoken, like a letter to an old friend.",
-      "caption": "Warm Mandarin indie folk, fingerpicked acoustic guitar, harmonica, light brush percussion, upright bass. Close-mic male storytelling vocal, slightly raspy, unhurried. {scene} Starts with guitar and harmonica, stays intimate through the verses, opens slightly in the chorus, ends with guitar fading into silence.",
+      "caption": "Warm Mandarin indie folk, fingerpicked acoustic guitar, harmonica, brushed percussion, upright bass, close-mic male storytelling vocal, natural conversational phrasing, intimate verses, memorable melodic chorus, gentle guitar ending, {scene}.",
       "lyrics": "[Intro - dreamy]\n（木吉他扫弦，口琴）\n\n[Verse 1 - whispered]\n那年我坐上 最后一班车\n把故乡的雪 装进了背包\n\n[Verse 2 - tender]\n站台的风吹 乱我的头发\n我没回头看 怕看见你啊\n\n[Chorus - harmonies]\n路还很长 慢慢走吧\n有些人啊 只能放在心上\n\n[Verse 3]\n（继续叙事，画面往前推）\n\n[Outro - fading]\n口琴渐远，脚步声",
-      "tips": ["主歌按顺序推进画面，别跳跃", "一句只说一件事，像说话一样", "副歌只写一句核心情绪，反复出现"]
+      "tips": [
+        "主歌按顺序推进画面，别跳跃",
+        "一句只说一件事，像说话一样",
+        "副歌只写一句核心情绪，反复出现"
+      ]
     },
     {
       "id": "edm",
       "name": "电子舞曲 EDM",
       "scene": "派对、运动、爽感、升温",
-      "tags": ["四四拍", "合成器", "Drop", "高能量"],
+      "tags": [
+        "四四拍",
+        "合成器",
+        "Drop",
+        "高能量"
+      ],
       "default_scene": "Euphoric high energy, festival atmosphere.",
-      "caption": "Energetic Mandarin dance-pop with future bass elements, bright synth plucks, sidechained pads, four-on-the-floor kick, crisp claps. Bright female vocal, chopped vocal samples and call-and-response in the drop. {scene} Starts filtered, builds with risers, explodes into a wide drop, breaks down to vocals only, then drops again.",
+      "caption": "Energetic Mandarin dance-pop and future bass, bright synth plucks, sidechained pads, four-on-the-floor kick, crisp claps, bright female lead vocal, concise melodic hook, wide rhythmic drop, compact breakdown, {scene}.",
       "lyrics": "[Intro]\n（合成器渐入，filter 打开）\n\n[Build - building energy]\n把手举起来 别犹豫\n今晚的节奏 属于你\n\n[Drop - explosive - harmonies]\n(OH OH OH)\n跟着心跳 一起跳\n整个世界 现在闪耀\n\n[Breakdown - dreamy]\n（只剩人声和 pad）\n我听见你 在人群里笑\n\n[Build]\n（再次升温）\n\n[Drop - high energy]\n（重复副歌，更炸）\n\n[Outro]\n能量散去，余音",
-      "tips": ["电子曲用 [Build] [Drop] [Breakdown] 代替 [Chorus]", "Drop 的歌词越短越好，靠重复洗脑", "Build 要写动作，Drop 要写情绪"]
+      "tips": [
+        "电子曲用 [Build] [Drop] [Breakdown] 代替 [Chorus]",
+        "Drop 的歌词越短越好，靠重复洗脑",
+        "Build 要写动作，Drop 要写情绪"
+      ]
     },
     {
       "id": "hiphop",
       "name": "说唱 Hip-hop",
       "scene": "态度、松弛、街头感、玩梗、生活吐槽",
-      "tags": ["808", "鼓组", "rap", "hook"],
+      "tags": [
+        "808",
+        "鼓组",
+        "rap",
+        "hook"
+      ],
       "default_scene": "Confident, playful, slightly hazy late-night vibe.",
-      "caption": "Laid-back Mandarin hip-hop, boom bap drums, dusty piano loop, deep 808 bass. Relaxed conversational rap verses with a melodic sung hook, ad-libs and call-and-response. {scene} Starts with a vinyl crackle intro, keeps the verses loose, opens the hook, ends with beats fading under ad-libs.",
+      "caption": "Mandarin hip-hop, boom bap drums, dusty piano loop, deep 808 bass, relaxed conversational rap, melodic hook, tight rhythmic phrasing, distinct verse and hook contrast, compact beat-driven ending, {scene}.",
       "lyrics": "[Intro - hazy]\n（唱片噪声，ad-lib）\nYeah… 又是我\n\n[Verse 1 - raspy vocal]\n早上七点 闹钟响了三遍\n我按住暂停 给自己留点空间\n楼下的早点 还是那个味道\n老板说年轻人 别太拼命跑\n\n[Hook - harmonies]\n慢慢来 别着急\n这条路 我自己走下去\n慢慢来 别回头\n风太大 我就往前凑\n\n[Verse 2]\n（继续，节奏切分，短句为主）\n\n[Hook]\n（重复）\n\n[Outro - fading]\n（beat 渐弱，ad-lib 收尾）",
-      "tips": ["每行 6–10 字，短句切分才像 rap", "Hook 要简单好记，重复出现", "主歌可以口语化，押韵不用太严"]
+      "tips": [
+        "每行 6–10 字，短句切分才像 rap",
+        "Hook 要简单好记，重复出现",
+        "主歌可以口语化，押韵不用太严"
+      ]
     },
     {
       "id": "rock",
       "name": "摇滚 Rock",
       "scene": "宣泄、热血、不服、青春",
-      "tags": ["失真吉他", "强鼓", "合唱副歌", "Guitar Solo"],
+      "tags": [
+        "失真吉他",
+        "强鼓",
+        "合唱副歌",
+        "Guitar Solo"
+      ],
       "default_scene": "Raw, urgent, cathartic energy.",
-      "caption": "Mandarin alternative rock, distorted electric guitars, driving drums, solid bass. Raspy powerful male vocal, shouted anthemic chorus, gang harmonies. {scene} Starts with a guitar riff, verses stay tight, chorus opens wide, a guitar solo breaks the middle, then everything returns for a final chorus.",
+      "caption": "Mandarin alternative rock, distorted electric guitar, driving drums, solid bass, powerful raspy male lead vocal, tight verses, anthemic chorus, compact guitar solo, decisive final chorus, {scene}.",
       "lyrics": "[Intro]\n（失真吉他 riff）\n\n[Verse 1 - aggressive]\n他们说算了吧 别再挣扎\n可我偏要在这 夜里点把火啊\n\n[Pre-Chorus - building energy]\n心跳擂着鼓 血液在烧\n这一刻我只想 大声尖叫\n\n[Chorus - explosive - powerful belting]\n燃烧吧 别停下\n就算前方是悬崖\n燃烧吧 别回答\n我命由我 不由他\n\n[Guitar Solo]\n（吉他 solo，无人声）\n\n[Verse 2 - raw]\n（继续，力度不减）\n\n[Chorus - anthemic - harmonies]\n（全员合唱，重复）\n\n[Outro - fading]\n吉他 feedback 渐弱",
-      "tips": ["副歌用短句 + 强动词，才喊得出来", "中段必留 [Guitar Solo] 让人喘口气", "主歌压着唱，副歌全放开"]
+      "tips": [
+        "副歌用短句 + 强动词，才喊得出来",
+        "中段必留 [Guitar Solo] 让人喘口气",
+        "主歌压着唱，副歌全放开"
+      ]
     },
     {
       "id": "guofeng",
       "name": "古风 Guofeng",
       "scene": "古装画面、江湖、相思、山河",
-      "tags": ["古筝", "琵琶", "笛子", "意象"],
+      "tags": [
+        "古筝",
+        "琵琶",
+        "笛子",
+        "意象"
+      ],
       "default_scene": "Poetic, elegant, melancholic, like a scroll painting coming alive.",
-      "caption": "Mandarin guofeng pop, guzheng, pipa, dizi flute, erhu, modern string pads. Delicate female vocal with airy falsetto, layered harmonies in the chorus. {scene} Starts with guzheng, unfolds through verses, chorus opens with dizi and strings, interlude breathes, then fades on a single guzheng note.",
+      "caption": "Mandarin guofeng pop, guzheng, pipa, dizi flute, erhu, modern string pads, delicate female lead vocal, lyrical phrasing, intimate verses, expansive melodic chorus, graceful guzheng ending, {scene}.",
       "lyrics": "[Intro - dreamy]\n（古筝，笛声）\n\n[Verse 1 - whispered]\n长安的月 照旧时楼\n故人名字 被风轻偷\n\n[Verse 2 - tender]\n我折一枝 送春的柳\n等你归来 等到白头\n\n[Chorus - harmonies - falsetto]\n关山远 江水长\n相思落笔 不成章\n纵使相逢 不相识\n仍记那年 你模样\n\n[Interlude]\n（笛子独奏）\n\n[Verse 3]\n（继续意象推进）\n\n[Chorus - explosive]\n（重复，情绪更满）\n\n[Outro - fading]\n古筝单音，风声",
-      "tips": ["重意象、轻叙事，白话 + 意象最好唱", "每行 6–10 字，避免生硬文言", "每段换一个画面，别堆同一个意象"]
+      "tips": [
+        "重意象、轻叙事，白话 + 意象最好唱",
+        "每行 6–10 字，避免生硬文言",
+        "每段换一个画面，别堆同一个意象"
+      ]
     },
     {
       "id": "indie-pop",
       "name": "独立流行 Indie Pop（已验证）",
       "scene": "治愈、夏天、海边、释然、温柔的力量",
-      "tags": ["木吉他", "梦幻合成器", "气声女声", "副歌和声"],
+      "tags": [
+        "木吉他",
+        "梦幻合成器",
+        "气声女声",
+        "副歌和声"
+      ],
       "default_scene": "Nostalgic summer seaside night, calm and healing.",
-      "caption": "Warm Mandarin indie pop with a touch of dreamy synth pop, fingerpicked acoustic guitar, soft analog pads, gentle shaker and warm sub bass. Intimate breathy female vocal in the verses, wide layered harmonies in the chorus. {scene} Starts with ocean waves and solo guitar, builds slowly into an open glowing chorus, then fades out with waves and guitar.",
+      "caption": "Warm Mandarin indie pop and dreamy synth pop, fingerpicked acoustic guitar, soft analog pads, gentle shaker, warm sub bass, intimate breathy female lead vocal, clear melodic verses, glowing chorus, gentle ocean atmosphere, guitar-led ending, {scene}.",
       "lyrics": "[Intro - dreamy]\n海浪轻轻拍岸\n清脆的吉他\n\n[Verse 1 - whispered]\n城市的灯火 装进旧背包\n海风先一步 吹过我衣角\n脚印被潮汐 一点点抹掉\n我终于听见 自己的心跳\n\n[Pre-Chorus - building energy]\n天边还留着 最后一道光\n照亮我来时 走的那条路\n那就往前走 别回头望\n把遗憾都留 给海的深处\n\n[Chorus - anthemic - harmonies]\n夏夜的海风 吹散了孤单\n星星在天上 替我数着光\n就算明天 还很远很长\n我也要唱着 走向远方\n\n[Verse 2 - tender]\n小镇的窗台 还亮着灯\n有人在等我 像从前一样\n我把那句话 写进沙里\n让它随浪花 慢慢生长\n\n[Bridge - dreamy - falsetto]\n(Ooh) 时间走得很慢\n(Ooh) 心却变得很宽\n所有没说完的话\n都交给海风讲\n\n[Chorus - explosive - harmonies]\n（重复副歌，更满）\n\n[Outro - fading]\n海浪轻轻拍岸\n吉他渐渐走远\n晚安 海边的夜",
-      "tips": ["这套实测 3 分钟出片、无 OOM，用户认可", "气声主歌 + 宽和声副歌，对比要拉开", "Bridge 用假声留白，别写满"]
+      "tips": [
+        "这套实测 3 分钟出片、无 OOM，用户认可",
+        "气声主歌 + 宽和声副歌，对比要拉开",
+        "Bridge 用假声留白，别写满"
+      ]
     }
   ]
 }
