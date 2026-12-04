@@ -372,23 +372,43 @@ def stats(authorization:str=Header(default="")):
     with cv:
         counts={k:sum(j["state"]==k for j in jobs.values()) for k in ("queued","running","cancelling","succeeded","failed","cancelled")}
         return envelope({"jobs":counts,"active":active is not None,"notice":config_notice})
-_VOCAL_WORDS=re.compile(r"\b(?:female|male|duet|falsetto|harmonies|choir|vocals?)\b",re.I)
-_VOCAL_SPECIFIC=re.compile(r"\bmale and female duet\b",re.I)
-def normalize_vocal(prompt):
-    """客户端已选定声部时，按逗号切分剔除含声部词的从句，只保留一套人声描述。"""
-    low=prompt.lower()
-    if _VOCAL_SPECIFIC.search(low):voice="duet"
-    elif re.search(r"\bfemale vocals?\b",low):voice="female"
-    elif re.search(r"\bmale vocals?\b",low):voice="male"
-    else:return prompt
-    parts=[x.strip() for x in prompt.split(",")]
-    kept=[x for x in parts if x and not _VOCAL_WORDS.search(x)]
-    prompt=", ".join(kept)
-    prompt=re.sub(r"\s{2,}"," ",prompt).strip().rstrip(",").strip()
-    tail={"male":"clear male vocal only, no female vocal",
-          "female":"clear female vocal only, no male vocal",
-          "duet":"male and female duet"}[voice]
-    return prompt+", "+tail
+# Explicit MUSE voice selection is authoritative. Older clients append an exact
+# voice clause near the end of the caption; use that clause rather than guessing.
+_VOICE_ALIASES={"male":"male","female":"female","duet":"duet","auto":"auto",
+                "男声":"male","女声":"female","男女合唱":"duet","自动":"auto",
+                "male vocals":"male","female vocals":"female","male and female duet":"duet"}
+_VOCAL_WORDS=re.compile(r"\b(?:female|male|duet|falsetto|harmon(?:y|ies)|choir|vocals?|vocalists?|singing|singers?|belting|ad-libs?)\b",re.I)
+_INTRO_WORDS=re.compile(r"\b(?:intro|introduction|opening|opens with|starts with|starts filtered|slow build|builds slowly)\b",re.I)
+def normalize_vocal(prompt, requested=None, instrumental=False):
+    clauses=[x.strip() for x in re.split(r",|(?<=[.!?])\s+",prompt) if x.strip()]
+    explicit=_VOICE_ALIASES.get(str(requested).strip().lower()) if requested is not None else None
+    voice=explicit
+    if voice is None:
+        # Legacy AceApi.payload appends the explicit selection as its own clause.
+        for clause in reversed(clauses):
+            key=clause.rstrip(".").strip().lower()
+            if key in ("male vocals","female vocals","male and female duet"):
+                voice=_VOICE_ALIASES[key];break
+    if instrumental:
+        kept=[x for x in clauses if not _VOCAL_WORDS.search(x)]
+        return ", ".join(kept+["instrumental music"])
+    if voice is None or voice=="auto":return prompt
+    kept=[x for x in clauses if not _VOCAL_WORDS.search(x)]
+    tail={"male":"Mandarin Chinese male solo singing, male lead vocal",
+          "female":"Mandarin Chinese female solo singing, female lead vocal",
+          "duet":"Mandarin Chinese male and female duet, alternating lead parts and shared chorus"}[voice]
+    return ", ".join(kept+[tail])
+
+def arrange_intro(prompt,duration,instrumental=False):
+    if instrumental:return prompt
+    seconds=0 if duration<=15 else 2 if duration<=30 else 4 if duration<=60 else 6 if duration<=120 else 8 if duration<=180 else 10
+    # Caption-level targets only: ACE-Step has no exact intro timestamp field.
+    # Keep submitted lyrics intact, including all original section markers.
+    clauses=[x.strip() for x in re.split(r",|(?<=[.!?])\s+",prompt) if x.strip()]
+    kept=[x for x in clauses if not _INTRO_WORDS.search(x)]
+    target="immediate lead vocal from the opening beat" if seconds==0 else f"brief instrumental intro around {seconds} seconds, lead singing enters promptly"
+    return ", ".join(kept+[target])
+
 @app.post("/release_task")
 def release(body:dict,authorization:str=Header(default="")):
     auth(authorization)
@@ -396,12 +416,15 @@ def release(body:dict,authorization:str=Header(default="")):
     allowed={"prompt","lyrics","audio_duration","vocal_language","thinking","use_cot_lyrics","use_cot_caption","use_cot_metas","use_cot_language","batch_size","audio_format"}
     p={k:v for k,v in body.items() if k in allowed}
     if not isinstance(p.get("prompt"),str) or not p["prompt"].strip():raise HTTPException(422,"缺少音乐描述")
-    p["prompt"]=normalize_vocal(p["prompt"])
     p["batch_size"]=1
     p["thinking"]=False
     for k in ("use_cot_lyrics","use_cot_caption","use_cot_metas","use_cot_language"):p[k]=False
     duration=p.get("audio_duration",30)
     if isinstance(duration,bool) or not isinstance(duration,(int,float)) or not 10<=duration<=600:raise HTTPException(422,"歌曲时长不合法")
+    requested=body.get("voice")
+    if requested is not None and (not isinstance(requested,str) or requested.strip().lower() not in _VOICE_ALIASES):raise HTTPException(422,"演唱声部不合法")
+    instrumental=str(p.get("lyrics","")).strip().lower() in ("[instrumental]","[inst]")
+    p["prompt"]=arrange_intro(normalize_vocal(p["prompt"],requested,instrumental),duration,instrumental)
     return submit("music",p,body.get("client_request_id"))
 @app.post("/v1/muse/lyrics_task")
 def lyrics_task(body:dict,authorization:str=Header(default="")):
