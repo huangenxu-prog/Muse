@@ -22,11 +22,13 @@ from pydantic import BaseModel, Field
 
 HERE=Path(__file__).resolve().parent
 ROOT=Path(os.environ.get("MUSE_ACE_ROOT", str(HERE))).resolve()
+MAC_PROFILE=os.environ.get("MUSE_MAC_PROFILE")=="1"
 DATA=ROOT/"muse_data"
-DATA.mkdir(exist_ok=True)
+DATA.mkdir(mode=0o700,exist_ok=True)
+if MAC_PROFILE: DATA.chmod(0o700)
 AUDIO=DATA/"audio"
 AUDIO.mkdir(exist_ok=True)
-GGUF=DATA/"lyrics_models"
+GGUF=Path(os.environ.get("MUSE_GGUF_DIR",str(DATA/"lyrics_models"))).resolve() if MAC_PROFILE else DATA/"lyrics_models"
 LLAMA=DATA/"llama_cpp"
 CONFIG=DATA/"config.json"
 GOOD=DATA/"last_good_config.json"
@@ -34,16 +36,28 @@ STATE=DATA/"jobs.json"
 KEYFILE=DATA/"admin_key.txt"
 if not KEYFILE.exists():
     KEYFILE.write_text(secrets.token_urlsafe(32),encoding="utf-8")
+if MAC_PROFILE: KEYFILE.chmod(0o600)
 ADMIN=KEYFILE.read_text(encoding="utf-8").strip()
 ACCESS=os.environ.get("ACESTEP_API_KEY","")
-DEFAULT={"music_model":"acestep-v15-turbo","lyrics_model":"acestep-5Hz-lm-0.6B","device":"cpu","dtype":"float32","offload":False,"dit_offload":False,"queue_limit":1,"audio_format":"wav","steps":8}
+DEFAULT={"music_model":"acestep-v15-turbo","lyrics_model":"acestep-5Hz-lm-0.6B","device":"cpu","dtype":"float32","offload":False,"dit_offload":False,"queue_limit":20,"audio_format":"wav","steps":8}
+if MAC_PROFILE:
+    if not ACCESS or not os.environ.get("MUSE_API_KEY_FILE"):
+        raise RuntimeError("Mac MUSE 必须配置访问密钥文件")
+    DEFAULT.update(device="auto",dtype="auto",lyrics_model=os.environ.get("MUSE_MAC_LYRICS_MODEL","off"))
 def read(path,default):
     try: return json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError: return default
 def write(path,obj):
+    text=json.dumps(obj,ensure_ascii=False)
     tmp=path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(obj,ensure_ascii=False),encoding="utf-8")
-    tmp.replace(path)
+    try:
+        tmp.write_text(text,encoding="utf-8")
+        tmp.replace(path)
+    except PermissionError:
+        # macOS TCC may allow writing but deny rename on Desktop; fall back to direct write
+        path.write_text(text,encoding="utf-8")
+        try: tmp.unlink()
+        except OSError: pass
 config={**DEFAULT,**read(CONFIG,{})}
 last_good=read(GOOD,None)
 verified_config=None
@@ -101,6 +115,11 @@ def gguf_model(cfg):
     if not model.is_file():raise RuntimeError("GGUF 歌词模型未安装")
     return model
 def llama_executable():
+    override=os.environ.get("MUSE_LLAMA_SERVER") if MAC_PROFILE else None
+    if override:
+        p=Path(override).resolve()
+        if not p.is_file() or not os.access(p,os.X_OK):raise RuntimeError("llama-server 不可执行")
+        return p
     files=list(LLAMA.rglob("llama-server.exe" if os.name=="nt" else "llama-server"))
     if not files:raise RuntimeError("llama.cpp 未安装，请运行安装脚本")
     return files[0]
@@ -115,12 +134,26 @@ def ensure_engine(j):
             ACESTEP_LM_DEVICE=cfg["device"],ACESTEP_OFFLOAD_TO_CPU=str(cfg["offload"]).lower(),
             ACESTEP_OFFLOAD_DIT_TO_CPU=str(cfg["dit_offload"]).lower(),ACESTEP_QUEUE_WORKERS="1",
             ACESTEP_API_WORKERS="1")
+        if MAC_PROFILE:
+            env.update(ACESTEP_LM_BACKEND="mlx",TOKENIZERS_PARALLELISM="false",
+                PYTHONPATH=str(ROOT)+(os.pathsep+env["PYTHONPATH"] if env.get("PYTHONPATH") else ""))
+            if j["kind"]=="music":
+                env["ACESTEP_LM_MODEL_PATH"]="acestep-5Hz-lm-1.7B"
         model=gguf_model(cfg) if j["kind"]=="lyrics" else None
         if model:
             exe=llama_executable()
             command=[str(exe),"-m",str(model),"--host","127.0.0.1","--port","8002","-ngl","0","-t",str(min(4,os.cpu_count() or 1)),"-c","2048","-np","1"]
-            if ACCESS:command+=["--api-key",ACCESS]
+            if MAC_PROFILE:
+                command[command.index("-ngl")+1]="99" if cfg["device"]!="cpu" else "0"
+                # The access key is read from a 0600 file; never place it in argv.
+                command+=["--api-key-file",os.environ["MUSE_API_KEY_FILE"]]
+            elif ACCESS:command+=["--api-key",ACCESS]
             cwd=exe.parent
+        elif MAC_PROFILE and j["kind"]=="music":
+            # Use the installed official API entry point, not the Windows CPU wrapper
+            # or the upstream installer/update shell script.
+            command=[sys.executable,str(ROOT/"acestep"/"api_server.py"),"--host","127.0.0.1","--port","8002"]
+            cwd=ROOT
         else:
             command=[sys.executable,str(HERE/("lyrics_worker.py" if j["kind"]=="lyrics" else "start_muse.py"))]
             cwd=ROOT
@@ -206,9 +239,16 @@ def call_music(j):
                     if not block:break
                     f.write(block)
             if tmp.stat().st_size==0:raise RuntimeError("音频为空")
-            tmp.replace(target)
+            try:
+                tmp.replace(target)
+            except PermissionError:
+                # macOS TCC may deny rename on Desktop; direct write still works
+                target.write_bytes(tmp.read_bytes())
+                try: tmp.unlink()
+                except OSError: pass
         finally:
-            tmp.unlink(missing_ok=True)
+            try: tmp.unlink(missing_ok=True)
+            except OSError: pass
         metas=dict(row.get("metas") or {})
         try:
             import soundfile
@@ -218,9 +258,23 @@ def call_music(j):
         result.append({"file":"/v1/audio?path="+name,"lyrics":body.get("lyrics",""),"metas":metas})
     if not result:raise RuntimeError("未获得音频")
     return result
+ENGINE_KEYS=("music_model","lyrics_model","device","dtype","offload","dit_offload")
+def engine_sig(j):
+    # Only model-affecting fields belong in the engine signature. Scheduler/output
+    # fields (queue_limit, audio_format, steps, ...) must NOT trigger an engine reload.
+    return (j["kind"],tuple(sorted((k,j["config"].get(k)) for k in ENGINE_KEYS)))
 def worker():
     global active,last_good,config_notice,verified_config,verified_kinds
     last_cfg=None
+    # Prewarm: load the model in background right after service start so the first
+    # user task does not pay the ~50s cold start. Runs inside the worker thread ->
+    # naturally serialized with task processing, no race.
+    try:
+        warm={"kind":"music","config":dict(config),"state":"running"}
+        ensure_engine(warm)
+        last_cfg=engine_sig(warm)
+    except Exception:
+        last_cfg=None
     while True:
         with cv:
             cv.wait_for(lambda:stop or queue)
@@ -231,7 +285,7 @@ def worker():
         outcome="failed";error="";result=[]
         initialized=False
         try:
-            signature=(j["kind"],j["config"])
+            signature=engine_sig(j)
             if j["kind"]=="lyrics" and j["config"]["lyrics_model"]=="off":
                 initialized=True
                 raise RuntimeError("歌词模型已关闭，可在设置中启用")
@@ -298,21 +352,43 @@ def submit(kind,payload,request_id=None):
             if previous["kind"]!=kind or previous["payload"]!=payload:
                 raise HTTPException(409,"请求编号已用于不同任务")
             return envelope({"task_id":request_id})
-        if active is not None or queue:raise HTTPException(409,"已有创作任务进行中，请先完成或取消当前任务")
+        if len(queue)>=config["queue_limit"]:raise HTTPException(409,"创作队列已满（上限 %d），请稍后再提交"%config["queue_limit"])
         ident=request_id or secrets.token_hex(24)
         jobs[ident]={"id":ident,"kind":kind,"state":"queued","payload":payload,"config":dict(config),"created":time.time(),"result":[],"error":""}
         queue.append(ident);save();cv.notify_all()
         return envelope({"task_id":ident})
 @app.get("/health")
-def health():
+def health(authorization:str=Header(default="")):
+    if MAC_PROFILE:
+        # Legacy mobile engine-management screen uses the administrator key
+        # for both health and stats. Only health accepts either key.
+        if not (ADMIN and secrets.compare_digest(authorization or "", "Bearer "+ADMIN)):
+            auth(authorization)
     # Gateway readiness is different from lazy-loaded model readiness.
-    return envelope({"status":"ok","service":"MUSE","models_initialized":bool(engine_health.get("models_initialized") and child and child.poll() is None),"llm_initialized":bool(engine_health.get("llm_initialized") and child and child.poll() is None),"gateway":True,"idempotent_submit":True,"single_task":True,"llm_configured":config["lyrics_model"]!="off"})
+    return envelope({"status":"ok","service":"MUSE","models_initialized":bool(engine_health.get("models_initialized") and child and child.poll() is None),"llm_initialized":bool(engine_health.get("llm_initialized") and child and child.poll() is None),"gateway":True,"idempotent_submit":True,"single_task":False,"queue_mode":True,"queue_limit":config["queue_limit"],"llm_configured":config["lyrics_model"]!="off"})
 @app.get("/v1/muse/stats")
 def stats(authorization:str=Header(default="")):
     auth(authorization,True)
     with cv:
         counts={k:sum(j["state"]==k for j in jobs.values()) for k in ("queued","running","cancelling","succeeded","failed","cancelled")}
         return envelope({"jobs":counts,"active":active is not None,"notice":config_notice})
+_VOCAL_WORDS=re.compile(r"\b(?:female|male|duet|falsetto|harmonies|choir|vocals?)\b",re.I)
+_VOCAL_SPECIFIC=re.compile(r"\bmale and female duet\b",re.I)
+def normalize_vocal(prompt):
+    """客户端已选定声部时，按逗号切分剔除含声部词的从句，只保留一套人声描述。"""
+    low=prompt.lower()
+    if _VOCAL_SPECIFIC.search(low):voice="duet"
+    elif re.search(r"\bfemale vocals?\b",low):voice="female"
+    elif re.search(r"\bmale vocals?\b",low):voice="male"
+    else:return prompt
+    parts=[x.strip() for x in prompt.split(",")]
+    kept=[x for x in parts if x and not _VOCAL_WORDS.search(x)]
+    prompt=", ".join(kept)
+    prompt=re.sub(r"\s{2,}"," ",prompt).strip().rstrip(",").strip()
+    tail={"male":"clear male vocal only, no female vocal",
+          "female":"clear female vocal only, no male vocal",
+          "duet":"male and female duet"}[voice]
+    return prompt+", "+tail
 @app.post("/release_task")
 def release(body:dict,authorization:str=Header(default="")):
     auth(authorization)
@@ -320,6 +396,7 @@ def release(body:dict,authorization:str=Header(default="")):
     allowed={"prompt","lyrics","audio_duration","vocal_language","thinking","use_cot_lyrics","use_cot_caption","use_cot_metas","use_cot_language","batch_size","audio_format"}
     p={k:v for k,v in body.items() if k in allowed}
     if not isinstance(p.get("prompt"),str) or not p["prompt"].strip():raise HTTPException(422,"缺少音乐描述")
+    p["prompt"]=normalize_vocal(p["prompt"])
     p["batch_size"]=1
     p["thinking"]=False
     for k in ("use_cot_lyrics","use_cot_caption","use_cot_metas","use_cot_language"):p[k]=False
@@ -383,6 +460,42 @@ def set_config(body:dict,authorization:str=Header(default="")):
         if type(cfg["offload"]) is not bool or type(cfg["dit_offload"]) is not bool:raise HTTPException(422,"卸载配置不合法")
         write(CONFIG,cfg);config.update(cfg)
         return envelope({"config":dict(config),"message":"配置已保存，下次任务加载"})
+# Prompt templates: shared single source of truth with the other gateway.
+# Read on every request, so editing prompt_templates.json takes effect at once.
+TEMPLATES_FILE=Path(os.environ.get("MUSE_TEMPLATES_FILE",str(Path.home()/"MUSE-gateway"/"prompt_templates.json")))
+def load_templates():
+    try:
+        data=json.loads(TEMPLATES_FILE.read_text(encoding="utf-8"))
+        rows=data.get("templates") if isinstance(data,dict) else None
+        return data if isinstance(data,dict) else {},rows if isinstance(rows,list) else []
+    except Exception:
+        return {},[]
+@app.get("/v1/muse/prompt-templates")
+def prompt_templates(brief:bool=False,authorization:str=Header(default="")):
+    auth(authorization)
+    data,rows=load_templates()
+    if brief:
+        items=[{k:t.get(k) for k in ("id","name","scene","tags")} for t in rows]
+    else:
+        items=rows
+    return envelope({"version":data.get("version",1),"count":len(rows),"templates":items})
+class ComposeBody(BaseModel):
+    style:str
+    topic:str=""
+    mood:str=""
+@app.post("/v1/muse/compose")
+def compose(body:ComposeBody,authorization:str=Header(default="")):
+    auth(authorization)
+    style=body.style.strip()
+    topic=body.topic.strip()[:100]
+    mood=body.mood.strip()[:100]
+    _,rows=load_templates()
+    tpl=next((t for t in rows if t.get("id")==style),None)
+    if not tpl:raise HTTPException(422,"未知的风格模板")
+    scene=mood if mood else tpl.get("default_scene","")
+    caption=tpl.get("caption","").replace("{scene}",scene)
+    if topic:caption+=" Theme: "+topic+"."
+    return envelope({"style":style,"name":tpl.get("name"),"caption":caption,"lyrics":tpl.get("lyrics",""),"topic":topic,"tips":tpl.get("tips",[]),"notice":"歌词为骨架，请把主题写进 Verse 1 各行；改完再提交生成"})
 if __name__=="__main__":
     import uvicorn
-    uvicorn.run(app,host="0.0.0.0",port=8001,workers=1)
+    uvicorn.run(app,host=os.environ.get("MUSE_GATEWAY_BIND","127.0.0.1") if MAC_PROFILE else "0.0.0.0",port=8001,workers=1)

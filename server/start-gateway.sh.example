@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# MUSE gateway launcher (macOS). Copy and replace <...> placeholders.
+set -euo pipefail
+
+# --- Paths (replace with your own) ---
+ACE_ROOT="<absolute path to MUSE data dir, e.g. /home/<user>/.local/share/muse-ace-root>"
+API_KEY_FILE="<absolute path to a 0600 api-key file>"
+LAUNCHER="<absolute path to launch_muse_macos.py>"
+
+cd "$ACE_ROOT"
+
+# Pin the lyric LM even if config.json is reset to "off".
+export MUSE_MAC_LYRICS_MODEL=acestep-5Hz-lm-1.7B
+
+# Reduce VAE decode peak memory (smaller single chunk).
+export ACESTEP_VAE_DECODE_CHUNK_SIZE=32
+
+# Decode the MLX VAE in float16: halves buffer usage and avoids OOM on long audio.
+export ACESTEP_MLX_VAE_FP16=1
+
+# Do NOT override PYTORCH_MPS_HIGH_WATERMARK_RATIO here on Apple Silicon:
+# raising MPS memory pressure can get the process killed.
+
+# Clear inherited shims that break startup, then launch.
+exec env -u PYTHONPATH \
+  "<absolute path to python3.11>" "$LAUNCHER" \
+  --ace-root "$ACE_ROOT" \
+  --api-key-file "$API_KEY_FILE" \
+  --lan-admin

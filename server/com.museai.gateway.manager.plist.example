@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- macOS LaunchAgent template. Replace <...> placeholders before loading with launchctl. -->
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>ACESTEP_MLX_VAE_FP16</key>
+		<string>1</string>
+		<key>ACESTEP_VAE_DECODE_CHUNK_SIZE</key>
+		<string>32</string>
+	</dict>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>com.museai.gateway.manager</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>&lt;absolute path to python3.11&gt;</string>
+		<string>&lt;absolute path to launch_muse_macos.py&gt;</string>
+		<string>--ace-root</string>
+		<string>&lt;absolute path to MUSE data dir&gt;</string>
+		<string>--api-key-file</string>
+		<string>&lt;absolute path to api-key file&gt;</string>
+		<string>--lan-admin</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>&lt;writable log dir&gt;/gateway-error.log</string>
+	<key>StandardOutPath</key>
+	<string>&lt;writable log dir&gt;/gateway.log</string>
+	<key>ThrottleInterval</key>
+	<integer>15</integer>
+	<key>WorkingDirectory</key>
+	<string>&lt;absolute path to MUSE data dir&gt;</string>
+</dict>
+</plist>

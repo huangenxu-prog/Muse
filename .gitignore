@@ -1,0 +1,62 @@
+# ===== Secrets & credentials (never commit) =====
+*.pem
+*.key
+*.crt
+api-key
+admin_key.txt
+muse_auth.txt
+*_key.txt
+*.env
+.env
+.env.*
+config.local.json
+secrets.json
+
+# ===== Model weights & large binaries (never commit) =====
+*.gguf
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.mlmodel
+*.mlpackage/
+checkpoints/
+models/
+lyrics_models/
+
+# ===== Python runtime & caches =====
+__pycache__/
+*.py[cod]
+*.so
+.venv/
+venv/
+python_embeded/
+python_embedded/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# ===== Runtime data, logs, user works =====
+*.log
+jobs.json
+last_good_config.json
+muse_data/
+audio/
+*_result.txt
+bench_result*
+*.mp3
+*.wav
+*.flac
+*.ogg
+.DS_Store
+
+# ===== IDE / OS =====
+.idea/
+.vscode/
+*.swp
+Thumbs.db
+
+# NOTE: config.json.example, Caddyfile.example, plist.example and
+# start-gateway.sh.example are placeholders (no real secrets) and ARE tracked.
