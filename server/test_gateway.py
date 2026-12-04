@@ -123,4 +123,37 @@ class QueueTest(unittest.TestCase):
         finally:
             g.config.clear();g.config.update(old)
 
+class MusicQualityTest(unittest.TestCase):
+    def test_explicit_voice_overrides_conflicting_caption(self):
+        for voice,expected in (("male","male solo singing"),("female","female solo singing"),("duet","male and female duet")):
+            with self.subTest(voice=voice),patch.object(g,"submit",return_value={}) as submit:
+                lyric="[Verse 1]\n原有歌词\n[Chorus]\n保持原样"
+                g.release({"prompt":"piano, female vocals, male vocals, harmonies","voice":voice,"lyrics":lyric,"audio_duration":60},authorization="")
+                kind,payload,_=submit.call_args.args
+                self.assertEqual(kind,"music")
+                self.assertEqual(payload["lyrics"],lyric)
+                self.assertNotIn("voice",payload)
+                self.assertIn(expected,payload["prompt"])
+                self.assertNotIn("no female",payload["prompt"])
+                self.assertNotIn("no male",payload["prompt"])
+                self.assertIn("around 4 seconds",payload["prompt"])
+                if voice=="male":self.assertNotIn("female",payload["prompt"])
+                if voice=="female":self.assertNotRegex(payload["prompt"],r"\\bmale\\b")
+    def test_legacy_last_explicit_voice_and_auto(self):
+        self.assertIn("male solo singing",g.normalize_vocal("piano, female vocals, male vocals, Mandarin Chinese vocals"))
+        self.assertEqual(g.normalize_vocal("piano, female vocals","auto"),"piano, female vocals")
+    def test_intro_targets_and_instrumental(self):
+        for duration,target in ((15,"immediate lead vocal"),(30,"around 2 seconds"),(60,"around 4 seconds"),(120,"around 6 seconds"),(180,"around 8 seconds"),(300,"around 10 seconds")):
+            with self.subTest(duration=duration):
+                caption=g.arrange_intro("piano, long intro, warm strings",duration)
+                self.assertIn(target,caption)
+                self.assertNotIn("long intro",caption)
+                self.assertIn("warm strings",caption)
+        with patch.object(g,"submit",return_value={}) as submit:
+            g.release({"prompt":"piano, male vocals","voice":"male","lyrics":"[Instrumental]","audio_duration":30},authorization="")
+            payload=submit.call_args.args[1]
+            self.assertEqual(payload["lyrics"],"[Instrumental]")
+            self.assertNotIn("male",payload["prompt"])
+            self.assertNotIn("lead singing",payload["prompt"])
+
 if __name__=="__main__":unittest.main()
