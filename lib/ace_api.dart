@@ -122,6 +122,7 @@ class AceApi {
       if (instrumental) 'instrumental, no vocals'].where((s) => s.isNotEmpty).join(', ');
     return {
       'prompt': description,
+      'voice': instrumental ? 'auto' : (const {'male vocals':'male','female vocals':'female','male and female duet':'duet'}[voice] ?? 'auto'),
       'lyrics': instrumental ? '[Instrumental]' : lyrics.trim(),
       'audio_duration': duration,
       'vocal_language': instrumental ? 'unknown' : 'zh',
