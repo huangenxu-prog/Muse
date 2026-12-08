@@ -7,13 +7,22 @@
 #   {PUBLIC_IP}      - router WAN IPv4 (configured with port-forward 8443 -> host)
 #   {LAN_IP}         - this Mac's LAN IPv4 (e.g. 192.168.x.x)
 #   {AUTH_SNIPPET}   - absolute path to a 0600 file containing the Caddy matcher
-#                      that checks the Bearer key, e.g. /home/<user>/.config/caddy/muse_auth.txt
+#                      that checks the normal Bearer key, e.g. /home/<user>/.config/caddy/muse_auth.txt
 #   {CADDY_DATA_DIR} - writable dir for internal-CA state, e.g. /home/<user>/Library/Application Support/Caddy
 #   {LOG_DIR}        - writable dir for access logs, e.g. /home/<user>/.config/caddy
 #
 # Auth snippet example (muse_auth.txt, chmod 600):
 #   @authorized header Authorization Bearer <THE_SHARED_API_KEY>
 # The same key must be set on the MUSE gateway via --api-key-file.
+#
+# Admin/auth design:
+#   Caddy checks the normal access key only for generic API routes.
+#   /health, /v1/muse/config and /v1/muse/stats are forwarded to 127.0.0.1:8001
+#   WITHOUT a Caddy-side key check; the MUSE gateway performs the real auth:
+#     - config/stats: separate admin key from muse_data/admin_key.txt only
+#     - /health: admin key or normal access key (legacy engine-management screen)
+#   Wrong or missing keys are rejected by the gateway with 401.
+#   Never expose 8001/8002 directly; only 8443 is reachable from outside.
 # ---------------------------------------------------------------------------
 
 {PUBLIC_IP}:8443, {LAN_IP}:8443, localhost:8443 {
@@ -22,10 +31,14 @@
 	# Bearer-key matcher imported from a 0600 file (key never appears in this file)
 	import {AUTH_SNIPPET}
 
-	# Admin routes must NOT be reachable through the public reverse proxy
-	@admin path /v1/muse/config /v1/muse/stats
-	handle @admin {
-		respond 403
+	# Management routes and /health: forward only, gateway does authentication.
+	@management path /v1/muse/config /v1/muse/stats /health
+	handle @management {
+		reverse_proxy 127.0.0.1:8001 {
+			header_up Host {http.request.host}
+			header_up X-Real-IP {http.request.remote.host}
+			header_up Authorization {http.request.header.Authorization}
+		}
 	}
 
 	# Application routes require the correct Bearer key
