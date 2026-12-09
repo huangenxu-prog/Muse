@@ -69,6 +69,7 @@ cv=threading.Condition(threading.RLock())
 active=None
 child=None
 engine_health={}
+last_cfg=None
 stop=False
 for j in jobs.values():
     if j["state"]=="queued":
@@ -138,7 +139,9 @@ def ensure_engine(j):
             env.update(ACESTEP_LM_BACKEND="mlx",TOKENIZERS_PARALLELISM="false",
                 PYTHONPATH=str(ROOT)+(os.pathsep+env["PYTHONPATH"] if env.get("PYTHONPATH") else ""))
             if j["kind"]=="music":
-                env["ACESTEP_LM_MODEL_PATH"]="acestep-5Hz-lm-1.7B"
+                # 引擎注册时只认 0.6B（见 engine.log: Available LM Models: ['acestep-5Hz-lm-0.6B']）。
+                # 1.7B 虽在磁盘上但引擎不加载，会导致歌词条件为空、唱出无关词。固定用 0.6B。
+                env["ACESTEP_LM_MODEL_PATH"]="acestep-5Hz-lm-0.6B"
         model=gguf_model(cfg) if j["kind"]=="lyrics" else None
         if model:
             exe=llama_executable()
@@ -206,7 +209,10 @@ def call_lyrics(j):
     check_cancel(j)
     ok,value=result[0]
     if not ok:raise value
-    return [{"lyrics":value["lyrics"]}]
+    # Pass through the music caption when the lyric worker provides one, so an
+    # "auto compose" caller can feed both caption and lyrics to the song engine.
+    # Older clients only read "lyrics"; adding a key is backward compatible.
+    return [{"lyrics":value["lyrics"],"caption":value.get("caption","")}]
 def call_music(j):
     body=dict(j["payload"])
     body["audio_format"]=j["config"]["audio_format"]
@@ -258,14 +264,76 @@ def call_music(j):
         result.append({"file":"/v1/audio?path="+name,"lyrics":body.get("lyrics",""),"metas":metas})
     if not result:raise RuntimeError("未获得音频")
     return result
+def _auto_prepare(kind,cfg):
+    """Start the correct engine for an auto sub-phase, reusing the worker's
+    signature/health rules. Updates the global last_cfg on success."""
+    global last_cfg
+    probe={"kind":kind,"config":cfg,"state":"running"}
+    sig=engine_sig(probe)
+    if last_cfg!=sig:terminate()
+    health=ensure_engine(probe)
+    last_cfg=sig
+    if kind=="lyrics" and not health.get("llm_initialized"):
+        raise RuntimeError("歌词模型未初始化，请检查模型设置")
+    return health
+def call_auto(j):
+    """One-click compose: write lyrics from a one-line topic, then render the song.
+
+    Two sequential engine phases inside one job: start the Chinese lyric model,
+    collect lyrics, switch to the music engine, then render. Tracked by a single
+    task_id through the existing query_result. The worker skips its generic
+    engine setup for kind=="auto" because this function owns it end to end.
+    """
+    global last_cfg
+    p=j["payload"]
+    cfg=j["config"]
+    topic=p.get("prompt","").strip()
+    style=p.get("style","").strip()
+    duration=int(p.get("duration",30) or 30)
+    voice=p.get("voice","自动") or "自动"
+    if cfg["lyrics_model"]=="off":
+        raise RuntimeError("歌词模型已关闭，无法一键创作，请在设置中启用")
+    check_cancel(j)
+    # Phase 1: write lyrics with the configured Chinese lyric model.
+    _auto_prepare("lyrics",cfg)
+    lyric_payload={"prompt":topic,"style":style,"duration":duration,"voice":voice}
+    lyric_job={"payload":lyric_payload,"config":cfg,"state":"running"}
+    written=call_lyrics(lyric_job)
+    lyrics=written[0].get("lyrics","") if written else ""
+    if not lyrics.strip():raise RuntimeError("自动写词没有返回歌词")
+    check_cancel(j)
+    # Switch to the music engine; a lyrics child must never be reused here.
+    terminate()
+    last_cfg=None
+    # Build the music description from the curated style template + topic.
+    # The Chinese lyric worker's caption is not used as the music prompt: the
+    # English template renders far more reliably in ACE-Step.
+    _,rows=load_templates()
+    tpl=next((t for t in rows if t.get("id")==style),None)
+    if tpl:
+        music_prompt=tpl.get("caption","").replace("{scene}",style or tpl.get("default_scene",""))
+    else:
+        music_prompt="Warm Mandarin indie pop, fingerpicked acoustic guitar, soft drums, gentle synth pads, clear female vocal, nostalgic and healing."
+    music_prompt=normalize_vocal(music_prompt)
+    if topic:music_prompt+=" Theme: "+topic[:100]+"."
+    check_cancel(j)
+    # Phase 2: render the song with the generated lyrics and curated caption.
+    _auto_prepare("music",cfg)
+    music_payload={"prompt":music_prompt,"lyrics":lyrics,"audio_duration":duration,
+                   "vocal_language":"zh"}
+    music_job={"payload":music_payload,"config":cfg,"state":"running","id":j["id"]}
+    rendered=call_music(music_job)
+    for row in rendered:
+        row["lyrics"]=lyrics
+        row["caption"]=music_prompt
+    return rendered
 ENGINE_KEYS=("music_model","lyrics_model","device","dtype","offload","dit_offload")
 def engine_sig(j):
     # Only model-affecting fields belong in the engine signature. Scheduler/output
     # fields (queue_limit, audio_format, steps, ...) must NOT trigger an engine reload.
     return (j["kind"],tuple(sorted((k,j["config"].get(k)) for k in ENGINE_KEYS)))
 def worker():
-    global active,last_good,config_notice,verified_config,verified_kinds
-    last_cfg=None
+    global active,last_good,config_notice,verified_config,verified_kinds,last_cfg
     # Prewarm: load the model in background right after service start so the first
     # user task does not pay the ~50s cold start. Runs inside the worker thread ->
     # naturally serialized with task processing, no race.
@@ -285,23 +353,28 @@ def worker():
         outcome="failed";error="";result=[]
         initialized=False
         try:
-            signature=engine_sig(j)
-            if j["kind"]=="lyrics" and j["config"]["lyrics_model"]=="off":
+            if j["kind"]=="auto":
+                # Auto owns both engine phases itself (lyrics -> music).
                 initialized=True
-                raise RuntimeError("歌词模型已关闭，可在设置中启用")
-            if last_cfg!=signature:terminate()
-            health=ensure_engine(j);last_cfg=signature
-            if j["kind"]=="lyrics" and not health.get("llm_initialized"):
-                raise RuntimeError("歌词模型未初始化，请检查模型设置")
-            initialized=True
+                result=call_auto(j)
+            else:
+                signature=engine_sig(j)
+                if j["kind"]=="lyrics" and j["config"]["lyrics_model"]=="off":
+                    initialized=True
+                    raise RuntimeError("歌词模型已关闭，可在设置中启用")
+                if last_cfg!=signature:terminate()
+                health=ensure_engine(j);last_cfg=signature
+                if j["kind"]=="lyrics" and not health.get("llm_initialized"):
+                    raise RuntimeError("歌词模型未初始化，请检查模型设置")
+                initialized=True
+                result=call_lyrics(j) if j["kind"]=="lyrics" else call_music(j)
             with cv:
                 if verified_config!=j["config"]:
                     verified_config=dict(j["config"]);verified_kinds=set()
-                verified_kinds.add(j["kind"])
+                verified_kinds.update({"lyrics","music"} if j["kind"]=="auto" else {j["kind"]})
                 required={"music"} if j["config"]["lyrics_model"]=="off" else {"music","lyrics"}
                 if required<=verified_kinds:
                     last_good=dict(j["config"]);write(GOOD,last_good);config_notice=""
-            result=call_lyrics(j) if j["kind"]=="lyrics" else call_music(j)
             outcome="succeeded"
         except InterruptedError:outcome="cancelled"
         except Exception as e:
@@ -408,6 +481,24 @@ def lyrics_task(body:dict,authorization:str=Header(default="")):
     auth(authorization)
     if not isinstance(body.get("prompt"),str) or not body["prompt"].strip():raise HTTPException(422,"缺少音乐描述")
     return submit("lyrics",{k:v for k,v in body.items() if k in {"prompt","style","duration","voice"}},body.get("client_request_id"))
+@app.post("/v1/muse/auto_compose")
+def auto_compose(body:dict,authorization:str=Header(default="")):
+    """One-click song: a one-line topic in, a finished song out.
+
+    Writes ACE-Step-ready lyrics + picks a curated style caption, then renders
+    the audio. Progress/result are read through the existing /query_result with
+    the returned task_id; the result rows carry lyrics + caption + audio file.
+    """
+    auth(authorization)
+    topic=body.get("prompt") or body.get("topic") or ""
+    if not isinstance(topic,str) or not topic.strip():raise HTTPException(422,"缺少创作主题")
+    duration=body.get("duration",body.get("audio_duration",60))
+    if isinstance(duration,bool) or not isinstance(duration,(int,float)) or not 10<=duration<=300:
+        raise HTTPException(422,"歌曲时长须在 10-300 秒之间")
+    style=str(body.get("style","") or "")[:60]
+    voice=str(body.get("voice","自动") or "自动")[:50]
+    payload={"prompt":topic.strip()[:200],"style":style,"duration":int(duration),"voice":voice}
+    return submit("auto",payload,body.get("client_request_id"))
 @app.post("/query_result")
 def query(body:Ids,authorization:str=Header(default="")):
     auth(authorization)

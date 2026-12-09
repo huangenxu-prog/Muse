@@ -4,6 +4,10 @@ Chinese lyrics are written by Qwen2.5-Instruct (Metal accelerated), producing
 readable Hanzi instead of the phonetic / zh-token output of ACE-Step's 5Hz LM.
 The public HTTP contract and the engine health fields are unchanged, so neither
 the gateway validation nor the Flutter app needs any edit.
+
+The system prompt embeds the full "ACE-Step-ready lyrics" spec so end users only
+supply a one-line topic: structure tags, even line lengths, breath between
+sections, and enough lines to fill the requested duration.
 """
 import os
 import secrets
@@ -14,8 +18,6 @@ from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 import uvicorn
 
-# GGUF lyric model path. Set MUSE_LYRICS_GGUF in the environment where this
-# worker is launched; no model path is embedded in source.
 DEFAULT_GGUF = Path.home() / "MUSE-lyrics" / "models" / "qwen2.5-1.5b-instruct-q4_k_m.gguf"
 MODEL_PATH = Path(os.environ.get("MUSE_LYRICS_GGUF", str(DEFAULT_GGUF))).resolve()
 # Keep reporting whatever name the gateway configured, so the health consistency
@@ -24,11 +26,28 @@ MODEL_NAME = os.environ.get("ACESTEP_LM_MODEL_PATH", "acestep-5Hz-lm-1.7B")
 ACCESS = os.environ.get("ACESTEP_API_KEY", "")
 
 SYSTEM_PROMPT = (
-    "你是专业的华语歌词创作者。只输出中文歌词本身，直接写汉字。"
-    "严禁使用拼音、注音、音标、英文翻译或任何方括号语言标记（例如 [zh] 或 ta1 chang2）。"
-    "使用 [Verse 1] [Verse 2] [Chorus] 等段落标签组织主歌与副歌。"
-    "每行一句，简短自然、押韵、有画面感。不要输出歌名、说明或音乐描述。"
+    "你是专业的华语歌词创作者，为 AI 音乐生成模型写结构化歌词。只输出中文歌词本身，直接写汉字。"
+    "严禁拼音、注音、音标、英文翻译、方括号语言标记（例如 [zh] 或 ta1 chang2），以及歌名、说明、音乐描述。"
+    "用英文方括号结构标签分段，例如 [Intro] [Verse 1] [Verse 2] [Pre-Chorus] [Chorus] [Bridge] [Outro]，标签必须严格用半角方括号 [ ]，不要用中文【】括号。"
+    "每段 4 到 6 行；每行一句、6 到 10 个汉字，同一段内各行字数尽量接近；一句只说一件事，句尾留白给画面。"
+    "副歌 [Chorus] 写 6 到 8 行、用短句和重复关键句让情绪聚焦；主歌负责叙事、要有画面感。"
+    "每个段落标签后面都必须紧跟至少 1 行歌词，绝不允许出现只有标签没有内容的空段落。"
+    "直接写歌词正文，绝对不要把主题句、歌名或说明当作歌词的第一行抄进去。"
+    "段落之间空一行。用户要求写多少行，就必须写满多少行并覆盖要求的全部段落，不要中途停下。"
 )
+
+
+def line_plan(duration: int):
+    """按歌曲时长给出目标行数与段落结构（短曲更密，长曲铺满起承转合）。"""
+    if duration <= 40:
+        return max(24, round(duration * 0.9)), \
+            "[Intro] [Verse 1] [Pre-Chorus] [Chorus] [Verse 2] [Chorus] [Outro]"
+    if duration <= 90:
+        return round(duration * 0.72), \
+            "[Intro] [Verse 1] [Pre-Chorus] [Chorus] [Verse 2] [Pre-Chorus] [Chorus] [Bridge] [Outro]"
+    return round(duration * 0.66), \
+        "[Intro] [Verse 1] [Pre-Chorus] [Chorus] [Verse 2] [Pre-Chorus] [Chorus] " \
+        "[Verse 3] [Chorus] [Bridge] [Guitar Solo] [Build] [Chorus] [Outro]"
 
 
 @asynccontextmanager
@@ -39,7 +58,7 @@ async def lifespan(app):
     n_gpu = int(os.environ.get("MUSE_LYRICS_N_GPU_LAYERS", "-1"))
     app.state.llm = Llama(
         model_path=str(MODEL_PATH),
-        n_ctx=2048,
+        n_ctx=3072,
         n_gpu_layers=n_gpu,
         n_threads=4,
         verbose=False,
@@ -66,11 +85,12 @@ def health():
 def lyrics(body: LyricsRequest, authorization: str = Header(default="")):
     if ACCESS and not secrets.compare_digest(authorization, "Bearer " + ACCESS):
         raise HTTPException(401)
-    line_hint = max(8, min(48, round(body.duration / 4)))
+    line_hint, structure = line_plan(body.duration)
     user_prompt = (
         f"主题：{body.prompt}。风格：{body.style or '流行'}。"
         f"歌曲时长：{body.duration}秒。人声：{body.voice}。"
-        f"写约{line_hint}行歌词，必须包含主歌(Verse)和副歌(Chorus)。直接输出汉字歌词。"
+        f"写约{line_hint}行歌词，必须按这个结构分段：{structure}。"
+        f"每行 6 到 10 个汉字，段落之间空一行，只输出歌词汉字本身。"
     )
     try:
         response = app.state.llm.create_chat_completion(
@@ -78,8 +98,8 @@ def lyrics(body: LyricsRequest, authorization: str = Header(default="")):
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
             ],
-            max_tokens=min(768, max(192, line_hint * 20)),
-            temperature=0.85,
+            max_tokens=min(1900, max(420, line_hint * 17)),
+            temperature=0.7,
             top_p=0.9,
             stream=False,
         )
